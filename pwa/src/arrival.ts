@@ -176,6 +176,10 @@ export interface DotsSeat {
  * the message wears the tail; the trail fades out on the dots' curve and the
  * tail fades in on the text's, written here as --dots-alpha and --ink-alpha,
  * so the two never both stand at full and the box is never tail-less.
+ *
+ * `content`, when given, is the bubble's own nodes, carried through the morph
+ * and handed back in place of `text`: the install face's first step holds a
+ * drawn symbol that plain text would lose. The chat passes none.
  */
 export function runArrival(
   row: HTMLElement,
@@ -183,6 +187,7 @@ export function runArrival(
   text: string,
   seat: DotsSeat,
   ports: ArrivalPorts,
+  content?: readonly Node[],
 ): Arrival {
   const from = seat.box;
   const rect = bubble.getBoundingClientRect();
@@ -206,7 +211,8 @@ export function runArrival(
   ink.className = "arrive-ink";
   ink.style.width = `${Math.max(0, inner)}px`;
   ink.style.opacity = "0";
-  ink.textContent = text;
+  if (content) ink.replaceChildren(...content);
+  else ink.textContent = text;
   clip.appendChild(ink);
   const veil = document.createElement("span");
   veil.className = "arrive-dots";
@@ -253,7 +259,8 @@ export function runArrival(
     // writes its own max-width onto whatever is there
     if (!bubble.getAttribute("style")) bubble.removeAttribute("style");
     if (!row.getAttribute("style")) row.removeAttribute("style");
-    bubble.textContent = text;
+    if (content) bubble.replaceChildren(...content);
+    else bubble.textContent = text;
     ports.done();
   };
 

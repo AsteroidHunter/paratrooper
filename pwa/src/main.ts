@@ -197,6 +197,7 @@ import { blankProbeEdge, blankProbeFollow, blankProbeSettle } from "./blankprobe
 import { scrollGhostLook, scrollGhostWrite, scrollWriteCount } from "./scrollghost";
 import type { GhostContext } from "./scrollghost";
 import { bindWiden, composeWidenDeps, createWiden } from "./widen";
+import { safariMenu, type SafariMenu } from "./safarimenu";
 
 declare const __BUILT_AT__: string;
 declare const __SERVER_VERSION__: string; // server commit this bundle was built against
@@ -917,18 +918,18 @@ holdDiagAuth(authHeaders);
 // everything else it will ever say is said, which is the whole argument for
 // it — somebody who has not signed in yet is being shown the app by the app.
 
-// The two symbols Safari's own flow is read off, DRAWN rather than typed.
+// The symbols Safari's own flow is read off, DRAWN rather than typed.
 //
 // They are iOS glyphs, and iOS glyphs are a font (SF Symbols) that is on the
-// phone and on nothing else: a character reference to either of them renders
+// phone and on nothing else: a character reference to any of them renders
 // as the box-with-a-cross on a desktop browser, and the nearest Unicode
-// lookalikes (U+21AA, U+229E) are a different picture even where they do
-// resolve. An emoji would be a third picture again, in somebody else's colours.
-// So both are a few strokes in a 20-unit square, sized to the text they sit in
-// (styles.css .install-glyph gives them their 1em box, their weight and their
-// seat on the baseline) and inlined into the markup, which also keeps the
+// lookalikes (U+21AA, U+229E, U+2630) are a different picture even where they
+// do resolve. An emoji would be another picture again, in somebody else's
+// colours. So each is a few strokes in a 20-unit square, sized to the text it
+// sits in (styles.css .install-glyph gives them their 1em box, their weight and
+// their seat on the baseline) and inlined into the markup, which also keeps the
 // promise the first-paint pin makes: the card fetches nothing to draw itself.
-// Both are outlines in the message's own ink, so they carry the bubble's colour
+// All are outlines in the message's own ink, so they carry the bubble's colour
 // in either appearance and cannot be a black mark on a dark bubble.
 const SHARE_GLYPH =
   '<svg class="install-glyph" viewBox="0 0 20 20" aria-hidden="true">' +
@@ -938,6 +939,23 @@ const ADD_GLYPH =
   '<svg class="install-glyph" viewBox="0 0 20 20" aria-hidden="true">' +
   '<rect x="2.5" y="2.5" width="15" height="15" rx="3.6"/>' +
   '<path d="M10 6.3v7.4"/><path d="M6.3 10h7.4"/></svg>';
+// The Page Menu button iOS 27 Safari puts at the left of its address bar, in
+// place of the "•••" circle: three bars aligned on the left, the last one about
+// two thirds as long. Our own strokes, drawn like the two above.
+const MENU_GLYPH =
+  '<svg class="install-glyph" viewBox="0 0 20 20" aria-hidden="true">' +
+  '<path d="M3 5.5h14"/><path d="M3 10h14"/><path d="M3 14.5h9.3"/></svg>';
+
+/** The button this phone's Safari shows (safarimenu.ts reads it off the user
+ *  agent): "•••" before iOS 27, the Page Menu's bars from iOS 27, and both when
+ *  the agent does not say. Step 1 names it. */
+function menuButton(menu: SafariMenu): string {
+  return menu === "dots" ? "•••" : menu === "bars" ? MENU_GLYPH : `••• or ${MENU_GLYPH}`;
+}
+
+function menuStep(menu: SafariMenu): string {
+  return `1. Tap ${menuButton(menu)} in Safari's toolbar`;
+}
 
 function renderTokenGate(): void {
   // The head of the card, and the app's one badge outside the chat. Written
@@ -1010,9 +1028,11 @@ function renderTokenGate(): void {
   // controller on this face, so a socket refused while it is up has nothing to
   // paint and says so by holding nothing.
   tokenGate = null;
+  // read once, so step 1 and anything else that names the button agree on it
+  const menu = safariMenu(navigator.userAgent);
   app.innerHTML = `${head}
       <div class="install-thread">
-        <div class="install-row"><div id="install-dots" class="msg agent typing install-dots" aria-hidden="true"><span></span><span></span><span></span></div><div class="msg agent install-msg">1. Tap ••• in Safari's toolbar</div></div>
+        <div class="install-row"><div id="install-dots" class="msg agent typing install-dots" aria-hidden="true"><span></span><span></span><span></span></div><div class="msg agent install-msg">${menuStep(menu)}</div></div>
         <div class="install-row"><div class="msg agent install-msg">2. Click <b>Share</b> ${SHARE_GLYPH}</div></div>
         <div class="install-row"><div class="msg agent install-msg">3. Open <b>View More</b></div></div>
         <div class="install-row"><div class="msg agent install-msg">4. Tap <b>Add to Home Screen</b> ${ADD_GLYPH}</div></div>
@@ -1117,7 +1137,10 @@ function playRevealStep(step: RevealStep, rows: HTMLElement[], statement: HTMLEl
   // which exist to keep the thread pinned to its own bottom — have nothing to
   // do, and the growth is the whole of it.
   bubble.classList.add("arriving");
-  runArrival(row, bubble, bubble.textContent ?? "", seat, { pin: () => {}, done: () => {} });
+  // the first message holds a drawn symbol on iOS 27, which plain text would
+  // lose in the morph, so its own nodes are carried through it
+  const content = Array.from(bubble.childNodes);
+  runArrival(row, bubble, bubble.textContent ?? "", seat, { pin: () => {}, done: () => {} }, content);
 }
 
 function revealInstallSteps(card: HTMLElement): void {

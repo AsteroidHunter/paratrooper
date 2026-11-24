@@ -28,6 +28,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { transformWithEsbuild } from "vite";
+import { safariMenu } from "../src/safarimenu";
 import { CHECK_URL, createTokenGate } from "../src/tokengate";
 
 const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
@@ -42,14 +43,19 @@ const gate = /function renderTokenGate\(\)[\s\S]*?\n\}/.exec(main)?.[0] ?? "";
 /** The card's markup on the browser face: everything the else-branch writes. */
 const installMarkup = gate.slice(gate.lastIndexOf("app.innerHTML = `"));
 
-/** The two drawn symbols, as main.ts declares them. */
-const glyphSource = /const SHARE_GLYPH =[\s\S]*?;\nconst ADD_GLYPH =[\s\S]*?;\n/.exec(main)?.[0] ?? "";
+/** The three drawn symbols and the two functions that name step 1, as main.ts
+ *  declares them. */
+const glyphSource =
+  /const SHARE_GLYPH =[\s\S]*?;\nconst ADD_GLYPH =[\s\S]*?;\n[^\n]*\n[^\n]*\n[^\n]*\nconst MENU_GLYPH =[\s\S]*?;\n[\s\S]*?function menuStep\([\s\S]*?\n\}\n/.exec(
+    main,
+  )?.[0] ?? "";
 const SHARE_SRC = /const SHARE_GLYPH =([\s\S]*?);\n/.exec(glyphSource)?.[1] ?? "";
 const ADD_SRC = /const ADD_GLYPH =([\s\S]*?);\n/.exec(glyphSource)?.[1] ?? "";
+const MENU_SRC = /const MENU_GLYPH =([\s\S]*?);\n/.exec(glyphSource)?.[1] ?? "";
 
 /** The run, as the card sends it: the bubbles' own markup, in order. */
 const MESSAGES = [
-  "1. Tap ••• in Safari's toolbar",
+  "${menuStep(menu)}",
   "2. Click <b>Share</b> ${SHARE_GLYPH}",
   "3. Open <b>View More</b>",
   "4. Tap <b>Add to Home Screen</b> ${ADD_GLYPH}",
@@ -84,9 +90,11 @@ describe("the card says what it was given to say", () => {
 
   it("sends the five messages, in the order the steps are done in", () => {
     expect(bubbles.map((b) => b[2])).toEqual(MESSAGES);
-    // the first step is the button Safari draws, which is three bullets and not
-    // three full stops: a typed-out "..." would be a different glyph on screen
-    expect(MESSAGES[0]).toContain("•••");
+    // the first step names the button this phone's Safari draws (menuStep): the
+    // three bullets, which are not three full stops (a typed-out "..." would be
+    // a different glyph on screen), or the Page Menu's bars
+    expect(MESSAGES[0]).toBe("${menuStep(menu)}");
+    expect(glyphSource).toContain("•••");
     expect(installMarkup).not.toContain("...");
     // Click, not Choose: it is what Safari's own menu says
     expect(MESSAGES[1]).toContain("Click");
@@ -99,8 +107,9 @@ describe("the card says what it was given to say", () => {
   });
 
   it("closes with a line that is not a step, so it is not numbered", () => {
-    const numbered = MESSAGES.filter((m) => /^\d\. /.test(m));
-    expect(numbered).toHaveLength(4); // the four things to do
+    // step 1 is numbered by menuStep ("1. Tap ..."), and pinned in its own describe
+    const numbered = MESSAGES.slice(1).filter((m) => /^\d\. /.test(m));
+    expect(numbered).toHaveLength(3); // the other three things to do
     expect(MESSAGES[4]).toBe("Once added, use it like a regular app!");
     expect(MESSAGES[4]).not.toMatch(/^\d/);
     // and the step the reference had in its place is gone
@@ -142,9 +151,9 @@ describe("the card says what it was given to say", () => {
 
 // --- the two symbols ----------------------------------------------------------
 
-describe("Safari's two symbols are drawn, not typed", () => {
-  it("both are inline strokes in a 20-unit square, sized to the text", () => {
-    for (const src of [SHARE_SRC, ADD_SRC]) {
+describe("Safari's symbols are drawn, not typed", () => {
+  it("each is inline strokes in a 20-unit square, sized to the text", () => {
+    for (const src of [SHARE_SRC, ADD_SRC, MENU_SRC]) {
       expect(src, "a glyph constant is missing").not.toBe("");
       expect(src).toContain('<svg class="install-glyph"');
       expect(src).toContain('viewBox="0 0 20 20"');
@@ -170,17 +179,28 @@ describe("Safari's two symbols are drawn, not typed", () => {
     expect(ADD_SRC).toContain('d="M6.3 10h7.4"'); // the crossbar
   });
 
-  it("neither reaches for a font, a file or a colour of its own", () => {
-    for (const src of [SHARE_SRC, ADD_SRC]) {
+  it("the Page Menu symbol is three bars aligned on the left, the last one short", () => {
+    const bars = [...MENU_SRC.matchAll(/<path d="M3 ([\d.]+)h([\d.]+)"\/>/g)];
+    expect(bars.map((b) => Number(b[1]))).toEqual([5.5, 10, 14.5]); // evenly spaced
+    const [top, middle, last] = bars.map((b) => Number(b[2]));
+    expect(top).toBe(middle);
+    expect(last / top).toBeGreaterThan(0.6); // about two thirds, as iOS 27 draws it
+    expect(last / top).toBeLessThan(0.72);
+    expect(MENU_SRC.match(/<path /g)).toHaveLength(3); // and nothing else: no circle round it
+  });
+
+  it("none reaches for a font, a file or a colour of its own", () => {
+    for (const src of [SHARE_SRC, ADD_SRC, MENU_SRC]) {
       expect(src).not.toContain("url("); // nothing is fetched to draw the card
       expect(src).not.toMatch(/<(?:image|text|use)\b/); // no font, no bitmap
       expect(src).not.toMatch(/#[0-9a-fA-F]{3,8}|rgb\(/); // no paint of its own
     }
     // and the two are not Unicode lookalikes smuggled in beside the drawing
-    expect(installMarkup).not.toMatch(/[↩↪⊞⬆]/);
+    expect(installMarkup).not.toMatch(/[↩↪⊞⬆☰]/);
   });
 
   it("each sits in the message whose step it belongs to", () => {
+    expect(glyphSource).toContain("${MENU_GLYPH}");
     expect(MESSAGES[1]).toContain("${SHARE_GLYPH}");
     expect(MESSAGES[3]).toContain("${ADD_GLYPH}");
     expect(installMarkup.match(/\$\{SHARE_GLYPH\}/g)).toHaveLength(1);
@@ -538,6 +558,19 @@ describe("the card hands itself to the reveal", () => {
     expect(wiring.slice(0, wiring.indexOf("\n}"))).toContain("runArrival(");
     expect(wiring).toContain("dotsSeat(dots)"); // read before anything is written
   });
+
+  it("carries the first message's own nodes through the morph", () => {
+    // step 1 can hold the Page Menu's bars, which plain text would drop
+    const play = main.slice(main.indexOf("function playRevealStep"));
+    expect(play).toContain("const content = Array.from(bubble.childNodes);");
+    expect(play).toMatch(/runArrival\([^;]*, content\);/);
+    const arrival = readFileSync(new URL("../src/arrival.ts", import.meta.url), "utf8");
+    expect(arrival).toContain("if (content) ink.replaceChildren(...content);");
+    expect(arrival).toContain("if (content) bubble.replaceChildren(...content);");
+    // and the chat's own arrival passes none, so its bubbles land as text
+    expect(main.match(/runArrival\(/g)).toHaveLength(2);
+    expect(main).toMatch(/arrival = runArrival\(row, bubble, bubble\.textContent \?\? "", seat, \{/);
+  });
 });
 
 // --- the two faces, run -------------------------------------------------------
@@ -605,7 +638,7 @@ beforeAll(async () => {
   script = (await transformWithEsbuild(block, "gate.ts", { loader: "ts" })).code;
 });
 
-function harness(installed: boolean, answer = 204) {
+function harness(installed: boolean, answer = 204, userAgent = "") {
   let html = "";
   let card = new El();
   const els = new Map<string, El>();
@@ -650,7 +683,8 @@ function harness(installed: boolean, answer = 204) {
       return 1;
     },
     cancelAnimationFrame: () => {},
-    navigator: {}, // the card hands it to the check, which the harness answers
+    navigator: { userAgent }, // handed to the check, which the harness answers, and read for Safari's menu
+    safariMenu,
     APP_VERSION: "9.9.9",
     TOKEN_KEY: "tok",
     token: "",
@@ -687,10 +721,45 @@ function harness(installed: boolean, answer = 204) {
   };
 }
 
+/** The Page Menu symbol as the phone draws it, evaluated from main.ts's source. */
+const MENU_GLYPH: string = runInNewContext(MENU_SRC);
+const IOS26_AGENT =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 " +
+  "(KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1";
+const IOS27_AGENT = IOS26_AGENT.replace("18_6", "18_7").replace("Version/26.0", "Version/27.0");
+
+/** step 1's text on the face a given phone is shown */
+const stepOne = (userAgent: string): string => {
+  const first = harness(false, 204, userAgent).html().split('class="msg agent install-msg">')[1];
+  return first.slice(0, first.indexOf("</div>"));
+};
+
+describe("step 1 names the button this phone's Safari shows", () => {
+  it("before iOS 27: the three bullets, exactly as it always read", () => {
+    expect(stepOne(IOS26_AGENT)).toBe("1. Tap ••• in Safari's toolbar");
+  });
+
+  it("from iOS 27: the Page Menu's bars, drawn, and no bullets", () => {
+    expect(stepOne(IOS27_AGENT)).toBe(`1. Tap ${MENU_GLYPH} in Safari's toolbar`);
+    expect(stepOne(IOS27_AGENT)).not.toContain("•••");
+  });
+
+  it("when the agent does not say: both, the old one first", () => {
+    expect(stepOne("")).toBe(`1. Tap ••• or ${MENU_GLYPH} in Safari's toolbar`);
+  });
+
+  it("the face asks safarimenu.ts once, with this phone's user agent", () => {
+    expect(main).toContain('import { safariMenu, type SafariMenu } from "./safarimenu";');
+    expect(gate).toContain("const menu = safariMenu(navigator.userAgent);");
+    expect(gate.match(/safariMenu\(/g)).toHaveLength(1);
+  });
+});
+
 describe("a browser tab opens on the steps", () => {
   it("shows the five messages, the line under them, and no box to type in", () => {
     const run = harness(false);
-    for (const message of MESSAGES) {
+    // step 1 is the button this phone's Safari shows, and has its own cases below
+    for (const message of MESSAGES.slice(1)) {
       // the glyph placeholders are the real symbols by the time this renders
       const written = message.replace(/\$\{[A-Z_]+\}/g, "");
       expect(run.html()).toContain(written.trimEnd());
@@ -767,7 +836,7 @@ describe("No keeps the steps, Yes brings the passcode card", () => {
     expect(run.el("token-save")).not.toBeNull();
     expect(run.el("token-note")).not.toBeNull();
     // the steps and the box are gone with the face that carried them
-    expect(run.html()).not.toContain(MESSAGES[0]);
+    expect(run.html()).not.toContain("in Safari's toolbar");
     expect(run.html()).not.toContain(LINK);
     expect(run.el("browser-warn")).toBeNull();
     expect(run.el("install-dots")).toBeNull();
@@ -816,7 +885,7 @@ describe("an installed window never sees any of it", () => {
     const run = harness(true);
     expect(run.html()).toContain("Your access token please?");
     expect(run.el("token-input")).not.toBeNull();
-    expect(run.html()).not.toContain(MESSAGES[0]);
+    expect(run.html()).not.toContain("in Safari's toolbar");
     expect(run.html()).not.toContain(LINK);
     expect(run.el("use-browser")).toBeNull();
     expect(run.el("install-dots")).toBeNull();
@@ -841,7 +910,7 @@ describe("logging out lands on the face the open called for", () => {
   it("a browser tab goes back to the steps, and they are typed out again", () => {
     const run = harness(false);
     run.render(); // the call the log-out box makes once the fade has ended
-    expect(run.html()).toContain(MESSAGES[0]);
+    expect(run.html()).toContain("in Safari's toolbar");
     expect(run.el("install-dots")).not.toBeNull();
     expect(run.built.filter((b) => b === "reveal")).toHaveLength(2);
     expect(run.el("token-input")).toBeNull();
@@ -851,7 +920,7 @@ describe("logging out lands on the face the open called for", () => {
     const run = harness(true);
     run.render();
     expect(run.html()).toContain("Your access token please?");
-    expect(run.html()).not.toContain(MESSAGES[0]);
+    expect(run.html()).not.toContain("in Safari's toolbar");
   });
 
   it("the choice is not remembered: a tab that chose the browser starts over", () => {
@@ -860,7 +929,7 @@ describe("logging out lands on the face the open called for", () => {
     run.click("use-browser");
     run.click("browser-warn-yes");
     run.render(); // a fresh open of the page, which is what a log out leaves
-    expect(run.html()).toContain(MESSAGES[0]);
+    expect(run.html()).toContain("in Safari's toolbar");
     // nothing was written down for it either
     expect(run.stored).toEqual([]);
     expect(gate).not.toContain("localStorage.getItem");
