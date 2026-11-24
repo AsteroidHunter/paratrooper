@@ -1030,7 +1030,7 @@ function renderTokenGate(): void {
     <div id="browser-warn" class="alert-dialog" role="alertdialog" aria-modal="true"
       aria-labelledby="browser-warn-copy" hidden>
       <div class="alert-card">
-        <p id="browser-warn-copy" class="alert-copy">In a browser you get no notifications on an iPhone, and the browser's bars take part of the screen. Still want to proceed?</p>
+        <p id="browser-warn-copy" class="alert-copy">The browser's bars take up part of the screen, and you won't get notifications. Continue anyway?</p>
         <div class="alert-actions">
           <button type="button" id="browser-warn-no" class="alert-quiet">No</button>
           <button type="button" id="browser-warn-yes" class="alert-action">Yes</button>

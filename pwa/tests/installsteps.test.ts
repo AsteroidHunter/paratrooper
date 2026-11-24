@@ -59,8 +59,8 @@ const MESSAGES = [
 const ASIDE = "Or, if you prefer an inferior interface, ";
 const LINK = "click here to use it within this browser's tab window";
 const WARNING =
-  "In a browser you get no notifications on an iPhone, and the browser's bars " +
-  "take part of the screen. Still want to proceed?";
+  "The browser's bars take up part of the screen, and you won't get " +
+  "notifications. Continue anyway?";
 /** the sentence the face used to open with, and no longer says at all */
 const OLD_TITLE = "Paratrooper feels better as an app on the home screen.";
 
@@ -122,6 +122,7 @@ describe("the card says what it was given to say", () => {
 
   it("warns before it takes it, in the box's one sentence and two answers", () => {
     expect(installMarkup).toContain(WARNING);
+    expect(main.match(/Continue anyway\?/g)).toHaveLength(1);
     // the quiet pill is the one that stays, the filled one is what the box is
     // asking about: the same way round as Cancel beside Log Out
     expect(installMarkup).toContain('id="browser-warn-no" class="alert-quiet">No<');
