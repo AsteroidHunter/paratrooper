@@ -871,7 +871,15 @@ def create_app(injected: AppState | None = None) -> FastAPI:
                 st().store.add_thumbnail, key, data, ts=_now(),
                 width=w, height=h, blurhash=blurhash,
             )
-        return UploadResponse(inbox_key=key, content_type=file.content_type, size=len(content))
+        # expires_in says how long the photo stays in the store, so a Try Again on
+        # the phone can send this key again while it is still there instead of
+        # uploading the same photo a second time
+        return UploadResponse(
+            inbox_key=key,
+            content_type=file.content_type,
+            size=len(content),
+            expires_in=st().config.uploads.ttl_seconds,
+        )
 
     @app.get("/api/thumb/{key}")
     async def thumb(key: str, token: str = "") -> Response:

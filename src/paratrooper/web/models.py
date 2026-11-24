@@ -96,6 +96,9 @@ class UploadResponse(BaseModel):
     inbox_key: str
     content_type: str | None = None
     size: int
+    # seconds the store keeps the photo: the phone may send this key again
+    # until then, rather than upload the same photo a second time
+    expires_in: int
 
 
 class SendRequest(BaseModel):

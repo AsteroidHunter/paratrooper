@@ -2052,6 +2052,7 @@ def test_upload_and_send_flow(client):
         "/api/upload", headers=auth, files={"file": ("p.png", _png_bytes(), "image/png")}
     )
     assert up.status_code == 200
+    assert up.json()["expires_in"] == client.app.state.app_state.config.uploads.ttl_seconds
     key = up.json()["inbox_key"]
     assert key.endswith(".png")
 
