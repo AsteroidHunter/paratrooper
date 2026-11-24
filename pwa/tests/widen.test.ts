@@ -111,7 +111,7 @@ describe("the widen distance is one token, read from the two things that leave",
     const w = decl(attach, "width");
     const gap = decl(compose, "gap");
     expect(token).toBe(`calc(${w} + ${gap})`);
-    expect(w).toBe("34px");
+    expect(w).toBe("var(--pill-h)");
     expect(gap).toBe("0.5rem");
   });
 
@@ -253,7 +253,7 @@ describe("the wide layout: switched once, at rest, on the pixels the transforms 
     expect(decl(wide, "transition")).toBe("none");
     // released = the ＋ plus the gap = the token; absorbed = the token: they
     // cancel by construction rather than by two numbers that happen to agree
-    expect(decl(rule(".compose"), "--widen")).toBe("calc(34px + 0.5rem)");
+    expect(decl(rule(".compose"), "--widen")).toBe("calc(var(--pill-h) + 0.5rem)");
   });
 
   it("the face piece goes back under the pill and hides, without a transition", () => {
@@ -280,7 +280,7 @@ describe("the flip: the wide look drawn in the resting layout, for one flushed s
     expect(decl(flipAttach, "opacity")).toBe(decl(rule(UP_ATTACH), "opacity"));
     expect(decl(flipAttach, "transform")).toBe(decl(rule(UP_ATTACH), "transform"));
     expect(decl(flipAttach, "transition")).toBe("none");
-    expect(sets(flipAttach, "width")).toBe(false); // the resting 34px: the layout IS rest
+    expect(sets(flipAttach, "width")).toBe(false); // the resting 39px: the layout IS rest
 
     const flipText = rule(FLIP_TEXT);
     expect(decl(flipText, "transform")).toBe(decl(rule(UP_TEXT), "transform"));

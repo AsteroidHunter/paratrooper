@@ -1451,7 +1451,7 @@ describe("wiring: the session ends at the hand-back or the expiry, never at the 
 });
 
 // Presentation pins for the plus's squared tap target. border-radius clips
-// the button's own hit area to the circle, so the corners of its 34px box
+// the button's own hit area to the circle, so the corners of its 39px box
 // never registered and a tap grazing one was credited to the full-width bar
 // behind it, the element iOS then centres the picker menu on. The square is
 // a transparent unrounded pseudo, at least the platform's 44pt minimum, and
@@ -1469,15 +1469,26 @@ describe("presentation: the plus's 44pt hit square", () => {
     expect(square).toContain("position: absolute");
     expect(attach).toContain("position: relative"); // the square's seat
     const inset = Number(square.match(/inset: (-[\d.]+)px/)?.[1]);
-    expect(34 - 2 * inset).toBeGreaterThanOrEqual(44); // 34px circle plus the flanks
+    expect(39 - 2 * inset).toBeGreaterThanOrEqual(44); // 39px circle plus the flanks
     expect(square).not.toContain("border-radius"); // a radius would shave the corners back off
     expect(square).not.toContain("background"); // invisible: no paint, no visual change
   });
 
   it("the button stays unclipped (a clip would take the square with it), the circle look untouched", () => {
     expect(attach).not.toContain("overflow");
-    expect(attach).toContain("width: 34px");
+    expect(attach).toContain("width: var(--pill-h)");
     expect(attach).toContain("border-radius: 50%");
+  });
+
+  it("the plus is as tall as the one-line pill: one token, the pill held to it as a floor", () => {
+    const filepick = bare.match(/\n\.filepick \{([^}]*)\}/)?.[1] ?? "";
+    const field = bare.match(/\n\.compose textarea \{([^}]*)\}/)?.[1] ?? "";
+    expect(attach).toContain("width: var(--pill-h)");
+    expect(attach).toContain("height: var(--pill-h)");
+    expect(attach).toContain("margin-bottom: 0"); // level with the pill, no lift
+    expect(filepick).toContain("width: var(--pill-h)");
+    expect(filepick).toContain("height: var(--pill-h)");
+    expect(field).toContain("min-height: var(--pill-h)");
   });
 
   it("the collapsed keyboard-time plus still takes no taps, square included", () => {
@@ -1487,7 +1498,7 @@ describe("presentation: the plus's 44pt hit square", () => {
 
   it("the clip could go because the box never narrows while the glyph is visible", () => {
     // the keyboard-up ＋ shrinks and fades with a transform, on the keyboard's
-    // clock; its BOX keeps its 34px until widen.ts switches the layout at rest,
+    // clock; its BOX keeps its 39px until widen.ts switches the layout at rest,
     // with the ＋ already at opacity 0 (widen.test.ts holds the whole shape).
     // 0.3.89 narrowed the box from the focus frame under a clip, and iOS took
     // the keyboard straight back down on every open of that build. The shrink

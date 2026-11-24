@@ -113,10 +113,10 @@ describe("on the iPhone 13 mini the rows land on the approved mock", () => {
     expect(mini.bar.top + mini.bar.bottom).toBe(50 + 0.5 * REM);
   });
 
-  it("the compose row sits 8px lower, its ends 26px and 27px in", () => {
+  it("the compose row sits 8px lower, its ends 17.5px in on both sides", () => {
     expect(mini.compose.bottom).toBe(26);
-    expect(mini.compose.right).toBe(26);
-    expect(mini.compose.left).toBe(27);
+    expect(mini.compose.right).toBe(17.5);
+    expect(mini.compose.left).toBe(17.5);
     expect(mini.compose.top).toBe(0.5 * REM); // unchanged
   });
 

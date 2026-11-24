@@ -181,8 +181,12 @@ html, body {
      those layouts do not move. Read by the compose bar, the ＋'s file input
      and the jump chevron. */
   --pad-b: max(0.5rem, calc(env(safe-area-inset-bottom) - 8px));
-  --pad-r: max(0.75rem, var(--pad-b));
-  --pad-l: max(0.75rem, calc(var(--pad-b) + 1px));
+  --pad-r: min(17.5px, max(0.75rem, var(--pad-b)));
+  --pad-l: min(17.5px, max(0.75rem, var(--pad-b)));
+  /* the one-line pill's height, and so the ＋'s diameter: the two are one
+     number, so the ＋ and the pill share a centre line on a single line.
+     .compose textarea holds the pill to it as a floor. */
+  --pill-h: 39px;
   /* the gap the pill keeps above the keyboard while it is up (iMessage's) */
   --kb-gap: 0.5rem;
   /* the keyboard's inset, written by shell.ts from the visual viewport (the
@@ -1226,7 +1230,7 @@ html, body {
   gap: 0.5rem;
   align-items: flex-end;
   padding: 0.5rem var(--pad-r) var(--pad-b) var(--pad-l);
-  --widen: calc(34px + 0.5rem); /* the ＋ (.attach width) plus the gap above */
+  --widen: calc(var(--pill-h) + 0.5rem); /* the ＋ (.attach width) plus the gap above */
 }
 /* The one dial the hold light is drawn with, and the point it is drawn from.
    --glow-a HAS to be registered: an unregistered custom property transitions
@@ -1404,6 +1408,7 @@ html, body {
   flex: 1;
   resize: none;
   overflow-y: auto;
+  min-height: var(--pill-h);
   max-height: 120px; /* ~5 lines; the input handler grows height up to this */
   padding: 8px 40px 8px 14px; /* the right inset is the ↑'s reserved column —
     text must never wrap under or beside-then-behind the button */
@@ -1485,8 +1490,8 @@ html, body {
   display: grid;
   place-items: center;
   position: relative; /* seats the ::after hit square */
-  width: 34px;
-  height: 34px;
+  width: var(--pill-h);
+  height: var(--pill-h);
   /* the UA's default button padding (6px/side) floors a border-box width at
      12px — the collapsed ＋ was never truly 0 wide, shorting the pill 12px of
      the compensated space and re-wrapping the text (measured 2026-07-30) */
@@ -1499,14 +1504,14 @@ html, body {
   -webkit-backdrop-filter: blur(16px) saturate(180%);
   box-shadow: var(--glass-stack-sm);
   color: var(--text); /* black in light mode (white in dark), not muted grey */
-  font-size: 1.25rem;
+  font-size: calc(var(--pill-h) * 0.588); /* 1.25rem at the old 34px, in the same ratio */
   font-weight: 200; /* thin ＋ strokes */
   cursor: pointer;
   flex: none;
   /* the bar bottom-aligns its items (so ＋ holds still when the pill grows),
-     but the single-line pill (39px borderless) is 5px taller than the ＋ —
-     half of that lifts the ＋ onto the pill's optical centerline */
-  margin-bottom: 2.5px;
+     and the ＋ is as tall as the single-line pill (--pill-h), so on one line
+     the two share a centre line with no lift */
+  margin-bottom: 0;
   /* no overflow clip here, ever: it would take the ::after hit square below
      with it (clipped away, and rounded to this circle), and 0.3.89's clip on
      the keyboard-up ＋ is one of the three things that build changed on the
@@ -1532,7 +1537,7 @@ html, body {
 .attach::after {
   content: "";
   position: absolute;
-  inset: -5px;
+  inset: -2.5px; /* (44px - the --pill-h box) / 2 */
 }
 
 /* The ＋ and the keyboard never coexist. While the keyboard is provably up
@@ -1677,9 +1682,9 @@ html, body {
   left: var(--pad-l); /* the ＋'s own side gap (.compose) */
   /* keeps the invisible input sitting on the ＋ through the padding toggle and
      its centering lift; kept from the dead anchor theory, not proven to matter */
-  bottom: calc(var(--pad-b) + 2.5px);
-  width: 34px;
-  height: 34px;
+  bottom: var(--pad-b);
+  width: var(--pill-h);
+  height: var(--pill-h);
   opacity: 0;
   pointer-events: none;
 }
