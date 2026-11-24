@@ -563,6 +563,25 @@ html, body {
   padding: 2rem 1rem;
   top: -2.5rem;
 }
+/* A phone turned on its side is shorter than this face, and nothing could
+   reach the rest of it: the shell is fixed and html/body refuse to pan (the
+   note at the top of the sheet). So on this face, and on no other, the shell
+   itself is the scroller, and the link at the bottom is a drag away. pan-y
+   gives back the one drag that touch-action: none took from the page and
+   nothing more, so the face still does not pinch or zoom, and contain keeps
+   the end of the scroll from passing to the page. The padding pays the card's
+   offset above back at both ends: while the card fits, the two cancel and it
+   sits exactly where it did; when it does not, its auto margins come to 0 and
+   the padding holds its top at the top of the screen rather than 2.5rem above
+   it, out of reach. The passcode card and the chat never match this: each
+   replaces the face whole. */
+#app:has(> .gate.install) {
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding-block: 2.5rem;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+}
 /* The run itself: one column of received bubbles, left aligned to each other,
    which is what makes it read as messages rather than as a list that happens
    to be in boxes. The column is ONE BLOCK exactly as wide as its widest

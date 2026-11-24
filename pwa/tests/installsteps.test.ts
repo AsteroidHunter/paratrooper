@@ -324,6 +324,22 @@ describe("the install face is a white sheet, in both appearances", () => {
     expect(rule(".gate.install")).toMatch(/top:\s*-[\d.]+rem;/);
     expect(rule(".gate.install")).not.toMatch(/transform:/);
   });
+
+  it("scrolls when the phone is on its side, and only this face does", () => {
+    // landscape is shorter than the face: the shell scrolls, on this face alone
+    const shell = rule("#app:has(> .gate.install)");
+    expect(shell).toMatch(/overflow-y:\s*auto;/);
+    expect(shell).toMatch(/touch-action:\s*pan-y;/); // the drag back, and no pinch
+    expect(shell).toMatch(/overscroll-behavior:\s*contain;/);
+    // the padding is the card's offset paid back, so a card that fits sits
+    // where it did and one that does not starts at the top of the screen
+    const offset = /top:\s*-([\d.]+)rem;/.exec(rule(".gate.install"))?.[1];
+    expect(shell).toMatch(new RegExp(`padding-block:\\s*${offset}rem;`));
+    // the shell's own rule and the page's lock are as they were
+    expect(rule("#app")).not.toMatch(/overflow|touch-action/);
+    expect(rule("html, body")).toMatch(/touch-action:\s*none;/);
+    expect(rule("html, body")).toMatch(/overflow:\s*hidden;/);
+  });
 });
 
 describe("the steps are messages, in the chat's own bubbles", () => {
