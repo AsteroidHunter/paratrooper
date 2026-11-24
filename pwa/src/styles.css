@@ -174,9 +174,9 @@ html, body {
      padding change and so no thread-box change at the edge.
      On a phone with a home indicator the bar sits 8px lower than the
      indicator's inset (26px on the usual 34px), and its two ends come in to
-     the same distance from the screen's rounded corners: the pill's end at the
-     clearance itself, the ＋ (a smaller circle) 1px further in, so both follow
-     the corner's curve. With no bottom inset (a desktop browser, an iPhone
+     the same distance from the screen's rounded corners: the pill's end and the
+     ＋ both sit an equal 17.5px outer gap in, so both follow the corner's
+     curve. With no bottom inset (a desktop browser, an iPhone
      with a home button) all three resolve to the old 0.5rem and 0.75rem, so
      those layouts do not move. Read by the compose bar, the ＋'s file input
      and the jump chevron. */
@@ -1264,7 +1264,7 @@ html, body {
   inherits: false;
   initial-value: 50%;
 }
-/* How far the pill widens leftward while the keyboard is up: the ＋'s 34px
+/* How far the pill widens leftward while the keyboard is up: the ＋'s 39px
    box plus the bar's 0.5rem flex gap, the two things that leave. Registered
    so a computed read answers in px rather than with the calc, and inherited
    so the ＋, the text and the face piece all read the one figure. The ＋'s
@@ -1504,7 +1504,7 @@ html, body {
   -webkit-backdrop-filter: blur(16px) saturate(180%);
   box-shadow: var(--glass-stack-sm);
   color: var(--text); /* black in light mode (white in dark), not muted grey */
-  font-size: calc(var(--pill-h) * 0.588); /* 1.25rem at the old 34px, in the same ratio */
+  font-size: calc(var(--pill-h) * 0.625); /* 1.25rem (21.25px at the 17px root) at the old 34px, in the same ratio, kept accurate */
   font-weight: 200; /* thin ＋ strokes */
   cursor: pointer;
   flex: none;
@@ -1526,11 +1526,11 @@ html, body {
   transition: transform var(--kb-anim), opacity var(--kb-anim), filter 0.3s ease;
 }
 /* The ＋'s tap target, squared (his own proposal). border-radius clips the
-   button's hit area to the circle, so the corners of its 34px box never
+   button's hit area to the circle, so the corners of its 39px box never
    registered, and a tap grazing one fell through to the full-width bar
    behind: the element iOS then credits the touch to, and centres the picker
-   menu on. The pseudo is its own unrounded box, inset -5px, squaring the
-   target to 44x44 (the platform minimum) around the untouched 34px circle:
+   menu on. The pseudo is its own unrounded box, inset -2.5px, squaring the
+   target to 44x44 (the platform minimum) around the untouched 39px circle:
    it paints nothing, joins no layout, and a hit anywhere on it targets the
    ＋ itself. It rides the button's pointer-events, so the collapsed
    keyboard-time ＋ stays untappable, square included. */
@@ -1546,7 +1546,7 @@ html, body {
    place while the pill's face piece slides over its spot and the text rides
    with it: ONE motion, from the report, on the keyboard's own clock and curve,
    over when the keyboard's is. Transform and opacity only — its box keeps its
-   34px and its gap until .wide (below) takes them at rest, so nothing about
+   39px and its gap until .wide (below) takes them at rest, so nothing about
    the focused textarea's layout moves while iOS is putting the keyboard up. A
    keyboard-less focus never turns the class on and the ＋ never leaves.
    With no ＋ to tap while typing, a picker can never present over a live
@@ -1559,7 +1559,7 @@ html, body {
 
 /* THE LAYOUT, switched once and at rest. widen.ts puts .wide on the form only
    after the shell has proven the keyboard (.kb), the face piece's own
-   transition has ended AND the lift has landed: the ＋ gives up its 34px and
+   transition has ended AND the lift has landed: the ＋ gives up its 39px and
    its gap for real, the pill grows into them, and the text's RIGHT inset
    absorbs exactly what the left edge gained, so the wrap width is the same
    number in both layouts and the text never re-wraps. Every transform goes
@@ -1670,7 +1670,7 @@ html, body {
 #app.settling .field { opacity: 0.5; transition: none; }
 
 /* the real file input, invisibly overlaying the ＋ button. The overlay, the
-   34px box and the kept-rendered opacity 0 all come from the DEAD theory that
+   39px box and the kept-rendered opacity 0 all come from the DEAD theory that
    iOS anchors its picker menu to the input's rendered rect. That theory is
    disproved: the rect never reaches the UI process, and the menu opens centred
    on whichever element the hit test credited the last physical touch to, which
