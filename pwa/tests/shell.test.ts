@@ -1476,18 +1476,19 @@ describe("presentation: the plus's 44pt hit square", () => {
 
   it("the button stays unclipped (a clip would take the square with it), the circle look untouched", () => {
     expect(attach).not.toContain("overflow");
-    expect(attach).toContain("width: var(--pill-h)");
+    expect(attach).toContain("width: 35px");
     expect(attach).toContain("border-radius: 50%");
   });
 
   it("the plus is as tall as the one-line pill: one token, the pill held to it as a floor", () => {
     const filepick = bare.match(/\n\.filepick \{([^}]*)\}/)?.[1] ?? "";
     const field = bare.match(/\n\.compose textarea \{([^}]*)\}/)?.[1] ?? "";
-    expect(attach).toContain("width: var(--pill-h)");
-    expect(attach).toContain("height: var(--pill-h)");
-    expect(attach).toContain("margin-bottom: 0"); // level with the pill, no lift
-    expect(filepick).toContain("width: var(--pill-h)");
-    expect(filepick).toContain("height: var(--pill-h)");
+    expect(attach).toContain("width: 35px");
+    expect(attach).toContain("height: 35px");
+    expect(attach).toContain("margin-bottom: calc((var(--pill-h) - 35px) / 2)"); // centre level with the pill's
+    expect(filepick).toContain("width: 35px");
+    expect(filepick).toContain("height: 35px");
+    expect(filepick).toContain("bottom: calc(var(--pad-b) + (var(--pill-h) - 35px) / 2)");
     expect(field).toContain("min-height: var(--pill-h)");
   });
 
@@ -1552,7 +1553,7 @@ describe("presentation: the plus is a drawn cross, centred by geometry", () => {
   });
 
   it("both bars are placed about the 50% point, so any arm or stroke stays centred", () => {
-    expect(attach).toContain("--plus-arm: 15px");
+    expect(attach).toContain("--plus-arm: 14px");
     expect(attach).toContain("--plus-stroke: 0.9px");
     expect(h).toContain("x: calc(50% - var(--plus-arm) / 2)");
     expect(h).toContain("y: calc(50% - var(--plus-stroke) / 2)");

@@ -1230,7 +1230,7 @@ html, body {
   gap: 0.5rem;
   align-items: flex-end;
   padding: 0.5rem var(--pad-r) var(--pad-b) var(--pad-l);
-  --widen: calc(var(--pill-h) + 0.5rem); /* the ＋ (.attach width) plus the gap above */
+  --widen: calc(35px + 0.5rem); /* the ＋ (.attach width) plus the gap above */
 }
 /* The one dial the hold light is drawn with, and the point it is drawn from.
    --glow-a HAS to be registered: an unregistered custom property transitions
@@ -1490,8 +1490,8 @@ html, body {
   display: grid;
   place-items: center;
   position: relative; /* seats the ::after hit square */
-  width: var(--pill-h);
-  height: var(--pill-h);
+  width: 35px;
+  height: 35px;
   /* the UA's default button padding (6px/side) floors a border-box width at
      12px — the collapsed ＋ was never truly 0 wide, shorting the pill 12px of
      the compensated space and re-wrapping the text (measured 2026-07-30) */
@@ -1512,14 +1512,14 @@ html, body {
   -webkit-text-fill-color: transparent;
   /* the cross, tip to tip and its stroke: the old glyph as WebKit drew it at
      the 39px circle (14.8-15.3px long, 0.88-0.9px of ink) */
-  --plus-arm: 15px;
+  --plus-arm: 14px;
   --plus-stroke: 0.9px;
   cursor: pointer;
   flex: none;
   /* the bar bottom-aligns its items (so ＋ holds still when the pill grows),
      and the ＋ is as tall as the single-line pill (--pill-h), so on one line
      the two share a centre line with no lift */
-  margin-bottom: 0;
+  margin-bottom: calc((var(--pill-h) - 35px) / 2); /* keeps the ＋'s centre on the one-line pill's */
   /* no overflow clip here, ever: it would take the ::after hit square below
      with it (clipped away, and rounded to this circle), and 0.3.89's clip on
      the keyboard-up ＋ is one of the three things that build changed on the
@@ -1545,7 +1545,7 @@ html, body {
 .attach::after {
   content: "";
   position: absolute;
-  inset: -2.5px; /* (44px - the --pill-h box) / 2 */
+  inset: -4.5px; /* (44px - the 35px circle) / 2 */
 }
 /* The ＋ itself (main.ts renderChat): an inline SVG laid over the whole
    circle, so the engine places and pixel-snaps it exactly as it does the
@@ -1719,9 +1719,9 @@ html, body {
   left: var(--pad-l); /* the ＋'s own side gap (.compose) */
   /* keeps the invisible input sitting on the ＋ through the padding toggle and
      its centering lift; kept from the dead anchor theory, not proven to matter */
-  bottom: var(--pad-b);
-  width: var(--pill-h);
-  height: var(--pill-h);
+  bottom: calc(var(--pad-b) + (var(--pill-h) - 35px) / 2);
+  width: 35px;
+  height: 35px;
   opacity: 0;
   pointer-events: none;
 }
