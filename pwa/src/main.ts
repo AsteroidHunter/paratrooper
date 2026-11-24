@@ -205,7 +205,7 @@ import { safariMenu, type SafariMenu } from "./safarimenu";
 declare const __BUILT_AT__: string;
 declare const __SERVER_VERSION__: string; // server commit this bundle was built against
 
-const APP_VERSION = "0.3.170"; // The top row sits centred under the iOS 27 status bar line, and the compose row sits lower with its ends following the screen corners
+const APP_VERSION = "0.3.171"; // Updates reach every screen, the message bar and labels sit like Messages, the install steps know the iOS 27 menu, and quiet fixes underneath
 
 const TOKEN_KEY = "paratrooper_token";
 const THREAD_ID = "default"; // single user, single thread in v1
