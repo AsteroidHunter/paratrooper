@@ -948,13 +948,59 @@ const MENU_GLYPH =
 
 /** The button this phone's Safari shows (safarimenu.ts reads it off the user
  *  agent): "•••" before iOS 27, the Page Menu's bars from iOS 27, and both when
- *  the agent does not say. Step 1 names it. */
+ *  the agent does not say. Step 1 names it and the route line opens on it. */
 function menuButton(menu: SafariMenu): string {
   return menu === "dots" ? "•••" : menu === "bars" ? MENU_GLYPH : `••• or ${MENU_GLYPH}`;
 }
 
 function menuStep(menu: SafariMenu): string {
   return `1. Tap ${menuButton(menu)} in Safari's toolbar`;
+}
+
+/** The iPhone steps again as one line for the top of the screen (styles.css
+ *  .install-route): the button, then the three names Safari shows. It stays in
+ *  sight when Safari's page menu opens over the run below. Hidden from screen
+ *  readers, because the run below says the same and says it in full. */
+function installRoute(menu: SafariMenu): string {
+  const step = (html: string) => `<span class="route-step">${html}</span>`;
+  const names = ["Share", "View More", "Add to Home Screen"];
+  return `<p class="install-route" aria-hidden="true">${[menuButton(menu), ...names]
+    .map(step)
+    .join('<span class="route-sep">›</span>')}</p>`;
+}
+
+/** The route keeps its own size wherever it fits, and is shrunk only where it
+ *  would run off the screen: "••• or ≡" (a browser other than Safari) is longer
+ *  than a 320-wide phone. There it is scaled to the width less ROUTE_EDGE_PX a
+ *  side, so it is never cut off and never wraps, and it is fitted again when its
+ *  width changes (the phone turning). Measured again after each step down,
+ *  because the system font tracks small sizes looser and so does not shrink in
+ *  proportion. */
+const ROUTE_EDGE_PX = 4;
+function fitRoute(route: HTMLElement): void {
+  const line = document.createRange();
+  line.selectNodeContents(route);
+  const fit = (): void => {
+    route.style.fontSize = "";
+    const room = route.clientWidth - 2 * ROUTE_EDGE_PX;
+    let size = parseFloat(getComputedStyle(route).fontSize);
+    for (let tries = 0; tries < 4; tries++) {
+      const width = line.getBoundingClientRect().width;
+      if (room <= 0 || width <= room) return;
+      size = Math.floor(((size * room) / width) * 10) / 10;
+      route.style.fontSize = `${size}px`;
+    }
+  };
+  fit();
+  if (!("ResizeObserver" in window)) return;
+  let lastWidth = route.clientWidth;
+  const watch = new ResizeObserver(() => {
+    if (!route.isConnected) return watch.disconnect();
+    if (route.clientWidth === lastWidth) return;
+    lastWidth = route.clientWidth;
+    fit();
+  });
+  watch.observe(route);
 }
 
 function renderTokenGate(): void {
@@ -1028,9 +1074,10 @@ function renderTokenGate(): void {
   // controller on this face, so a socket refused while it is up has nothing to
   // paint and says so by holding nothing.
   tokenGate = null;
-  // read once, so step 1 and anything else that names the button agree on it
+  // read once, so step 1 and the route line name the same button. The route is
+  // beside the card rather than in it, so the card is exactly what it was
   const menu = safariMenu(navigator.userAgent);
-  app.innerHTML = `${head}
+  app.innerHTML = `${installRoute(menu)}${head}
       <div class="install-thread">
         <div class="install-row"><div id="install-dots" class="msg agent typing install-dots" aria-hidden="true"><span></span><span></span><span></span></div><div class="msg agent install-msg">${menuStep(menu)}</div></div>
         <div class="install-row"><div class="msg agent install-msg">2. Click <b>Share</b> ${SHARE_GLYPH}</div></div>
@@ -1061,6 +1108,8 @@ function renderTokenGate(): void {
   // here because the markup above is the head both faces share.
   const card = app.querySelector<HTMLElement>(".gate")!;
   card.classList.add("install");
+  const route = app.querySelector<HTMLElement>(".install-route");
+  if (route) fitRoute(route);
   const warn = document.getElementById("browser-warn")!;
   document.getElementById("use-browser")!.addEventListener("click", (event) => {
     // the link is an anchor, because a button is an atomic inline box in WebKit
@@ -1103,12 +1152,22 @@ function renderTokenGate(): void {
 // only box that changes size is the first one, and that is the morph itself.
 
 /** one step, played onto the card that is on screen */
-function playRevealStep(step: RevealStep, rows: HTMLElement[], statement: HTMLElement): void {
+function playRevealStep(
+  step: RevealStep,
+  rows: HTMLElement[],
+  statement: HTMLElement,
+  route: HTMLElement | null,
+): void {
   if (step.part === "statement") {
     // under reduced motion the line is simply there, so the fade it would
     // otherwise ride is taken off it in the same frame it is shown
     if (step.entrance === "none") statement.classList.add("instant");
     statement.classList.add("shown");
+    // and the route line at the top comes in with it, on the same terms
+    if (route) {
+      if (step.entrance === "none") route.classList.add("instant");
+      route.classList.add("shown");
+    }
     return;
   }
   const row = rows[step.part === "dots" ? 0 : step.index];
@@ -1147,11 +1206,13 @@ function revealInstallSteps(card: HTMLElement): void {
   const rows = Array.from(card.querySelectorAll<HTMLElement>(".install-row"));
   const statement = card.querySelector<HTMLElement>(".install-switch");
   if (!rows.length || !statement) return;
+  // the route line sits beside the card, in the shell
+  const route = card.parentElement?.querySelector<HTMLElement>(":scope > .install-route") ?? null;
   // asked once, and answered by the schedule rather than re-asked per step
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   for (const step of revealSteps(rows.length, reduced)) {
     if (step.at === 0) {
-      playRevealStep(step, rows, statement);
+      playRevealStep(step, rows, statement, route);
       continue;
     }
     setTimeout(() => {
@@ -1159,7 +1220,7 @@ function revealInstallSteps(card: HTMLElement): void {
       // warning box builds the passcode card over it. A step landing after
       // that has nothing to play and must not write into a card nobody is
       // looking at.
-      if (card.isConnected) playRevealStep(step, rows, statement);
+      if (card.isConnected) playRevealStep(step, rows, statement, route);
     }, step.at);
   }
 }

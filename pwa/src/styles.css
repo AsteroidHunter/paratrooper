@@ -582,6 +582,22 @@ html, body {
   touch-action: pan-y;
   overscroll-behavior: contain;
 }
+/* Where the route line is up (.install-route, below), the card may not start
+   above the status bar, or the route would sit on the badge. The two halves of
+   the free space are these spacers instead of the card's auto margins, which
+   come to 0 beside them: they split it the same way, so the card is centred
+   exactly as before, but the top one never drops under the inset. Then the
+   badge is always the 2.5px under the route's box that it is wherever the card
+   reaches the top, and a screen too short for both scrolls, as it does on its
+   side. With no inset (no notch, or the phone on its side) nothing changes. */
+#app:has(> .install-route)::before,
+#app:has(> .install-route)::after {
+  content: "";
+  flex: 1 0 0;
+}
+#app:has(> .install-route)::before {
+  min-height: env(safe-area-inset-top);
+}
 /* The run itself: one column of received bubbles, left aligned to each other,
    which is what makes it read as messages rather than as a list that happens
    to be in boxes. The column is ONE BLOCK exactly as wide as its widest
@@ -706,6 +722,55 @@ html, body {
   color: var(--accent);
   text-decoration: none;
   cursor: pointer;
+}
+/* The route at the top of the iPhone face: "≡ › Share › View More › Add to
+   Home Screen" on one line (main.ts installRoute), so the next step stays in
+   sight when iOS 27 Safari's page menu opens over the run. It is centred where
+   a navigation bar's title would be, 22px under the status bar, in the gate's
+   small size (0.8rem) and all in one grey the owner picked, a shade darker
+   than --muted on the white page and a light grey on the black one, the names
+   a little heavier than the chevrons between them.
+   It never wraps; where the line is longer than the screen is wide, main.ts
+   fitRoute shrinks it to fit instead.
+   It is the shell's child, beside the card rather than in it, so the card, its
+   centring and its height are exactly what they were, and it scrolls with the
+   face when the phone is on its side. The z-index keeps it over the card's
+   white where a short screen brings the card up to the top. It ships faded
+   out and comes in with the line under the run, on that line's own fade
+   (main.ts playRevealStep). */
+.install-route {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 22px);
+  left: 0;
+  right: 0;
+  z-index: 1;
+  margin: 0;
+  transform: translateY(-50%);
+  text-align: center;
+  white-space: nowrap;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: #747479;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+@media (prefers-color-scheme: dark) {
+  .install-route { color: #d8d8df; }
+}
+.install-route.shown { opacity: 1; }
+.install-route.instant { transition: none; }
+.install-route .route-step { font-weight: 500; }
+.install-route .route-sep { margin: 0 0.45em; }
+/* the Page Menu's bars as step 1 draws them, a touch heavier at this size */
+.install-route .install-glyph {
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.16em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 /* --- nav bar (frosted, centered title, hairline) --- */

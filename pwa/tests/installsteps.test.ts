@@ -43,10 +43,10 @@ const gate = /function renderTokenGate\(\)[\s\S]*?\n\}/.exec(main)?.[0] ?? "";
 /** The card's markup on the browser face: everything the else-branch writes. */
 const installMarkup = gate.slice(gate.lastIndexOf("app.innerHTML = `"));
 
-/** The three drawn symbols and the two functions that name step 1, as main.ts
- *  declares them. */
+/** The three drawn symbols, the two functions that name step 1 and the one that
+ *  writes the route line, as main.ts declares them. */
 const glyphSource =
-  /const SHARE_GLYPH =[\s\S]*?;\nconst ADD_GLYPH =[\s\S]*?;\n[^\n]*\n[^\n]*\n[^\n]*\nconst MENU_GLYPH =[\s\S]*?;\n[\s\S]*?function menuStep\([\s\S]*?\n\}\n/.exec(
+  /const SHARE_GLYPH =[\s\S]*?;\nconst ADD_GLYPH =[\s\S]*?;\n[^\n]*\n[^\n]*\n[^\n]*\nconst MENU_GLYPH =[\s\S]*?;\n[\s\S]*?function menuStep\([\s\S]*?\n\}\n[\s\S]*?function installRoute\([\s\S]*?\n\}\n/.exec(
     main,
   )?.[0] ?? "";
 const SHARE_SRC = /const SHARE_GLYPH =([\s\S]*?);\n/.exec(glyphSource)?.[1] ?? "";
@@ -797,6 +797,226 @@ describe("a browser tab opens on the steps", () => {
     run.click("use-browser");
     expect(warn.hidden).toBe(false);
     expect(warn.attributes["aria-hidden"]).toBe("false");
+  });
+});
+
+// --- the route line at the top -----------------------------------------------
+
+/** the route's parts as written: the button, then the names */
+const routeSteps = (markup: string) =>
+  [...markup.matchAll(/<span class="route-step">([\s\S]*?)<\/span>/g)].map((m) => m[1]);
+const ROUTE = '<p class="install-route"';
+/** the route line the browser face writes for a given phone */
+const routeFor = (userAgent: string): string => {
+  const html = harness(false, 204, userAgent).html();
+  return html.slice(html.indexOf(ROUTE), html.indexOf("</p>", html.indexOf(ROUTE)) + 4);
+};
+
+describe("the route line at the top names the whole way, as the steps do", () => {
+  it("opens on the button step 1 names, for every answer safarimenu.ts can give", () => {
+    for (const userAgent of [IOS26_AGENT, IOS27_AGENT, ""]) {
+      const button = /^1\. Tap ([\s\S]*) in Safari's toolbar$/.exec(stepOne(userAgent))?.[1];
+      expect(button, `step 1 for "${userAgent}"`).toBeDefined();
+      expect(routeSteps(routeFor(userAgent))[0]).toBe(button);
+    }
+    expect(routeSteps(routeFor(IOS26_AGENT))[0]).toBe("•••");
+    expect(routeSteps(routeFor(IOS27_AGENT))[0]).toBe(MENU_GLYPH);
+    expect(routeSteps(routeFor(""))[0]).toBe(`••• or ${MENU_GLYPH}`);
+  });
+
+  it("then the three names Safari shows, the ones the steps put in bold", () => {
+    const bold = [...installMarkup.matchAll(/<b>([^<]+)<\/b>/g)].map((m) => m[1]);
+    for (const userAgent of [IOS26_AGENT, IOS27_AGENT, ""]) {
+      expect(routeSteps(routeFor(userAgent)).slice(1)).toEqual(bold);
+    }
+  });
+
+  it("is one line with a chevron between each two, hidden from screen readers", () => {
+    // the run below says all of it in full, so it is not read twice
+    expect(routeFor(IOS27_AGENT)).toBe(
+      `<p class="install-route" aria-hidden="true"><span class="route-step">${MENU_GLYPH}</span>` +
+        '<span class="route-sep">›</span><span class="route-step">Share</span>' +
+        '<span class="route-sep">›</span><span class="route-step">View More</span>' +
+        '<span class="route-sep">›</span><span class="route-step">Add to Home Screen</span></p>',
+    );
+  });
+
+  it("is written once, beside the card and before it, so the card is untouched", () => {
+    expect(gate).toMatch(/app\.innerHTML = `\$\{installRoute\(menu\)\}\$\{head\}\n/);
+    expect(gate.match(/installRoute\(/g)).toHaveLength(1);
+    const html = harness(false, 204, IOS26_AGENT).html();
+    expect(html.split(ROUTE)).toHaveLength(2);
+    expect(html.indexOf(ROUTE)).toBeLessThan(html.indexOf('<div class="gate">'));
+  });
+
+  it("the passcode face has none: the installed window, and Yes in the warning box", async () => {
+    expect(harness(true, 204, IOS26_AGENT).html()).not.toContain("install-route");
+    const run = harness(false, 204, IOS26_AGENT);
+    run.click("use-browser");
+    run.click("browser-warn-yes");
+    await after(ALERT_MS + 60);
+    expect(run.html()).toContain("Your access token please?");
+    expect(run.html()).not.toContain("install-route");
+  });
+});
+
+describe("the route line's look", () => {
+  it("sits where a navigation title would, over the card, in the gate's small grey type", () => {
+    const route = rule(".install-route");
+    expect(route).toMatch(/position:\s*absolute;/);
+    expect(route).toMatch(/top:\s*calc\(env\(safe-area-inset-top\) \+ 22px\);/);
+    expect(route).toMatch(/transform:\s*translateY\(-50%\);/);
+    expect(route).toMatch(/z-index:\s*1;/);
+    expect(route).toMatch(/white-space:\s*nowrap;/);
+    expect(route).toMatch(/font-size:\s*0\.8rem;/);
+    // the owner's grey, and the chevrons and the drawn bars inherit it
+    expect(route).toMatch(/color:\s*#747479;/);
+    expect(css).toMatch(
+      /@media \(prefers-color-scheme: dark\) \{\s*\.install-route \{ color: #d8d8df; \}/,
+    );
+    expect(rule(".install-route .route-sep")).not.toMatch(/color:/);
+    expect(rule(".install-route .route-step")).not.toMatch(/color:/);
+    expect(rule(".install-route .install-glyph")).toMatch(/stroke:\s*currentColor;/);
+  });
+
+  it("comes in with the line under the run, on its fade, and under reduced motion simply there", () => {
+    const fade = (selector: string) => /transition:\s*([^;]+);/.exec(rule(selector))?.[1];
+    expect(rule(".install-route")).toMatch(/opacity:\s*0;/);
+    expect(fade(".install-route")).toBe(fade(".gate .install-switch"));
+    expect(rule(".install-route.shown")).toMatch(/opacity:\s*1;/);
+    expect(rule(".install-route.instant")).toMatch(/transition:\s*none;/);
+    const play = main.slice(main.indexOf("function playRevealStep"));
+    const statement = /if \(step\.part === "statement"\) \{([\s\S]*?)\n {4}return;/.exec(
+      play.slice(0, play.indexOf("\n}")),
+    )?.[1];
+    expect(statement).toMatch(
+      /route\.classList\.add\("instant"\);[\s\S]*?route\.classList\.add\("shown"\);/,
+    );
+    expect(main).toContain('querySelector<HTMLElement>(":scope > .install-route")');
+    // found once and handed to the one step that shows it, on both calls
+    expect(main.match(/playRevealStep\(step, rows, statement, route\)/g)).toHaveLength(2);
+  });
+
+  it("never sits on the badge: the card starts no higher than the status bar", () => {
+    // the free space is split by two spacers instead of the card's auto
+    // margins, the same split, but the top one is floored at the inset
+    const spacers = rule("#app:has(> .install-route)::before,\n#app:has(> .install-route)::after");
+    expect(spacers).toMatch(/content:\s*"";/);
+    expect(spacers).toMatch(/flex:\s*1 0 0;/);
+    expect(rule("#app:has(> .install-route)::before")).toMatch(
+      /min-height:\s*env\(safe-area-inset-top\);/,
+    );
+    // and with the card at the inset, the route's box ends above the badge:
+    // 22px plus half its line, against the card's own top padding
+    const px = 17; // the root size (html, body)
+    expect(rule("html, body")).toMatch(new RegExp(`font: ${px}px/`));
+    const route = rule(".install-route");
+    const below = Number(/top:\s*calc\(env\(safe-area-inset-top\) \+ (\d+)px\);/.exec(route)![1]);
+    const size = Number(/font-size:\s*([\d.]+)rem;/.exec(route)![1]) * px;
+    const line = Number(/line-height:\s*([\d.]+);/.exec(route)![1]) * size;
+    const pad = Number(/padding:\s*([\d.]+)rem /.exec(rule(".gate.install"))![1]) * px;
+    expect(below + line / 2).toBeLessThan(pad);
+  });
+
+  it("is stated once for both appearances, but for its grey on the black page", () => {
+    const dark =
+      /@media \(prefers-color-scheme: dark\) \{\s*\.install-route \{ color: #d8d8df; \}\s*\}/;
+    const nested = sheet.replace(dark, "");
+    for (const spot of nested.matchAll(/\.install-route/g)) {
+      const before = nested.slice(0, spot.index);
+      const depth = (before.match(/\{/g)?.length ?? 0) - (before.match(/\}/g)?.length ?? 0);
+      expect(depth, ".install-route may not be stated per appearance").toBe(0);
+    }
+    expect(sheet).toMatch(dark);
+  });
+});
+
+describe("the route line fits the screen it is on", () => {
+  // Measured in WebKit at 0.8rem (13.6px): "••• or ≡" runs 345px, past a
+  // 320-wide phone; Safari's "•••" line runs 311px and fits.
+  const BASE = 13.6;
+  let fitRoute: (route: unknown) => void;
+  let watcher: { run: () => void; off: boolean } | null;
+  /** a route whose line is `natural` px wide at the base size, in a box `box`
+   *  px wide; smaller sizes track a little looser, as the system font does */
+  const stage = (natural: number, box: number) => {
+    const route = { style: { fontSize: "" }, clientWidth: box, isConnected: true };
+    const size = () => parseFloat(route.style.fontSize || `${BASE}`);
+    const width = () => (natural * size()) / BASE + (BASE - size()) * 3;
+    return { route, size, width };
+  };
+
+  const staged: Array<ReturnType<typeof stage>> = [];
+  const fitted = (natural: number, box: number) => {
+    const s = stage(natural, box);
+    staged.push(s);
+    fitRoute(s.route);
+    return s;
+  };
+
+  beforeAll(async () => {
+    const src =
+      /const ROUTE_EDGE_PX = [\s\S]*?\nfunction fitRoute[\s\S]*?\n\}\n/.exec(main)?.[0] ?? "";
+    expect(src).not.toBe("");
+    expect(src).toContain("const ROUTE_EDGE_PX = 4;");
+    const code = (await transformWithEsbuild(src, "fit.ts", { loader: "ts" })).code;
+    let line: ReturnType<typeof stage> | null = null;
+    const context: Record<string, unknown> = {
+      document: {
+        createRange: () => ({
+          selectNodeContents: () => {},
+          getBoundingClientRect: () => ({ width: line!.width() }),
+        }),
+      },
+      getComputedStyle: () => ({ fontSize: `${line!.size()}px` }),
+      window: { ResizeObserver: true },
+      ResizeObserver: class {
+        constructor(run: () => void) {
+          watcher = { run, off: false };
+        }
+        observe() {}
+        disconnect() {
+          watcher!.off = true;
+        }
+      },
+    };
+    runInNewContext(`${code}\nglobalThis.fit = fitRoute;`, context);
+    fitRoute = (route) => {
+      line = staged.find((s) => s.route === route)!;
+      (context.fit as (r: unknown) => void)(route);
+    };
+  });
+
+  it("leaves a line that fits at its own size", () => {
+    for (const natural of [305.5, 310.9]) expect(fitted(natural, 320).route.style.fontSize).toBe("");
+    expect(fitted(345.1, 375).route.style.fontSize).toBe("");
+  });
+
+  it("shrinks one that would run off, until it is inside the edge, and no further than that", () => {
+    const s = fitted(345.1, 320);
+    expect(s.size()).toBeLessThan(BASE);
+    expect(s.width()).toBeLessThanOrEqual(312);
+    expect(s.width()).toBeGreaterThan(305);
+  });
+
+  it("fits again when the phone turns, and lets go when the route is gone", () => {
+    const s = fitted(345.1, 568);
+    expect(s.route.style.fontSize).toBe("");
+    s.route.clientWidth = 320;
+    watcher!.run();
+    expect(s.width()).toBeLessThanOrEqual(312);
+    s.route.clientWidth = 568;
+    watcher!.run();
+    expect(s.route.style.fontSize).toBe("");
+    s.route.isConnected = false;
+    watcher!.run();
+    expect(watcher!.off).toBe(true);
+  });
+
+  it("is fitted by the browser face that writes it, and only there", () => {
+    expect(gate).toContain('const route = app.querySelector<HTMLElement>(".install-route");');
+    expect(gate).toContain("if (route) fitRoute(route);");
+    expect(main.match(/fitRoute\(/g)).toHaveLength(2);
   });
 });
 
