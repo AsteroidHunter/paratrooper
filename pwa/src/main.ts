@@ -275,7 +275,7 @@ const store = new Map<number, ServerMsg>();
 //
 // The timing is the whole difficulty, and it is not optional:
 //   1. bootFromCache() paints saved frames BEFORE the socket opens;
-//   2. the health call starts from ws.onopen and is not awaited;
+//   2. the health call starts at boot and again from ws.onopen, never awaited;
 //   3. renderInto falls back to renderAgentText for any kind with no renderer,
 //      so removing a renderer would print a screenshot's data URI as text.
 // So a confirmed profile is restored from local storage before the first paint,
@@ -4968,10 +4968,12 @@ function startArrival(wrapper: HTMLElement, seat: DotsSeat): void {
 
 // --- networking --------------------------------------------------------------
 
-// Version-skew guard: a service-worker-cached bundle can outlive the server it
-// was built against (wire/schema changes ride deploys). On mismatch, drop the
-// SW caches and reload ONCE per server version — navigations are network-first,
-// so the reload fetches the freshly deployed bundle.
+// Version-skew guard: a service-worker-cached page can outlive the server it
+// was built against (wire/schema changes ride deploys, and so do the page's
+// meta and manifest: the name Add to Home Screen offers). Checked at boot on
+// every face, the gate and sign-in card included, and again on every socket
+// open. On mismatch, drop the SW caches, put the new page in the shell cache,
+// and reload ONCE per server version, so the reload paints the new page.
 const REFRESHED_KEY = "paratrooper_refreshed_for";
 
 // full-screen "Updating …" cover for the version swap: with cache-first opens
@@ -5003,14 +5005,16 @@ function maybeSelfRefresh(server: string): void {
     .catch(() => {})
     // warm refetch: repopulate the shell cache with the NEW page before
     // reloading, so the reload paints instantly from cache under the overlay
-    // instead of showing white while the network round-trips
-    .then(() => fetch("/").catch(() => {}))
+    // instead of showing white while the network round-trips. no-cache: the
+    // server sends no Cache-Control, so the browser's own cache may still
+    // count the old page as fresh, and must ask the server instead
+    .then(() => fetch("/", { cache: "no-cache" }).catch(() => {}))
     .then(() => location.reload());
 }
 
 async function checkServerVersion(): Promise<void> {
   try {
-    const r = await fetch("/api/health");
+    const r = await fetch("/api/health", { cache: "no-store" }); // a cached answer is no answer
     const body = (await r.json()) as { version?: unknown; profile?: unknown };
     const v = String(body.version ?? "");
     // the deployment shape, from the one place that knows it. Adopted before
@@ -5571,6 +5575,9 @@ function resumeArrival(): void {
 function resumeVisible(): void {
   openResumeWindow();
   const reconnect = resumeReconnect();
+  // no socket means the gate, and no onopen to re-check the version from: a
+  // deploy while it sat in a background tab is caught here instead
+  if (!ws) void checkServerVersion();
   keepAliveSync();
   // back on screen, said now rather than at the interval's first tick a whole
   // twenty-five seconds from here. A reconnect just above leaves the socket
@@ -7914,7 +7921,7 @@ async function bootFromCache(): Promise<void> {
   } else {
     holdDiagRecord("cache-read", { frames: 0, ms: readMs });
   }
-  connect(); // ws.onopen runs the version check; see checkServerVersion
+  connect(); // ws.onopen re-runs the version check; see checkServerVersion
 }
 
 if (token) {
@@ -7924,3 +7931,7 @@ if (token) {
   renderTokenGate();
   void settleLoadingScreen(); // no thread on this path: the page holds its minimum and goes
 }
+// The version check starts here too, on every face: the gate and the sign-in
+// card have no socket, so without it a stale shell (its old meta and all) would
+// stay on screen for the whole open.
+void checkServerVersion();

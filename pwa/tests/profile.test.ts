@@ -5,8 +5,9 @@
 // the plain one is a chat with photos and web search and produces neither. The
 // phone learns which from /api/health, and the difficulty is entirely about
 // timing: the cached thread paints BEFORE the socket opens, the health call is
-// started from ws.onopen and is not awaited, and a kind with no renderer falls
-// back to a text bubble. So the rules pinned here are behavioural, not textual:
+// started at boot and from ws.onopen and is not awaited, and a kind with no
+// renderer falls back to a text bubble. So the rules pinned here are
+// behavioural, not textual:
 //
 //   * a confirmed profile is restored before the first cached frame is applied;
 //   * without one, the board artifacts are withheld and normal chat still works;
