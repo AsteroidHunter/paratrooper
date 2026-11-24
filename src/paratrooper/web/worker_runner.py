@@ -4,7 +4,9 @@ Bridges Phase 4's queue to Phase 3's ``run_job``. One job at a time (the web
 coordinator guarantees one in-flight job per thread, and a single worker instance
 processes sequentially). A concurrent interrupt listener cancels the running job
 when a STOP/CANCEL for its thread arrives, then reports it so the web releases
-the next batch.
+the next batch. A job this worker cannot read at all (a web service on another
+build can queue one) is logged without its contents and skipped, and the loop
+goes on serving the queue.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ import logging
 import signal
 from pathlib import Path
 
+from pydantic import ValidationError
 from redis import exceptions as redis_exc
 
 from ..agent.config import (
@@ -67,6 +70,16 @@ def _missing_photos_message(keys: list[str], ttl: int) -> str:
         f"I couldn't find {'those photos' if many else 'that photo'} when I went to "
         f"open {'them' if many else 'it'}. Please send {'them' if many else 'it'} again."
     )
+
+
+def _unreadable(exc: ValidationError) -> str:
+    """What was wrong with a job that did not parse, by field and error type
+    only: never a value, since a job carries the owner's words."""
+    problems = [
+        f"{'.'.join(str(part) for part in error['loc']) or 'the job'}: {error['type']}"
+        for error in exc.errors(include_input=False, include_context=False, include_url=False)
+    ]
+    return "; ".join(problems[:5]) + (f" and {len(problems) - 5} more" if len(problems) > 5 else "")
 
 
 def _screenshot_data_uri(path: str) -> str:
@@ -253,6 +266,15 @@ class Worker:
                 except _REDIS_TRANSIENT as exc:
                     logger.warning("dequeue redis error, retrying: %s", exc)
                     await asyncio.sleep(2)
+                    continue
+                except ValidationError as exc:
+                    # already off the list, and never runnable here: a web on
+                    # another build (a type or field this one does not know).
+                    # Dropped, not fatal. Nothing is published for it, so its
+                    # chat waits until the web gives up on the job (batching's
+                    # JOB_DEADLINE); every other chat is served as normal.
+                    logger.error("dequeue: skipped a job this worker cannot read (%s)",
+                                 _unreadable(exc))
                     continue
                 if msg is None:
                     continue

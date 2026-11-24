@@ -1951,6 +1951,83 @@ def test_the_plain_worker_boot_skips_the_clone_and_still_serves(tmp_path, monkey
     assert queue.asked >= 3  # the loop really ran, without the clone
 
 
+class _ListRedis(_FakeRedis):
+    """A Redis whose job list is a plain Python list: `brpop` pops the next
+    raw job, and asks the worker holding it to stop once the list is empty."""
+
+    def __init__(self, raws):
+        super().__init__()
+        self.raws = list(raws)
+        self.worker = None
+
+    async def brpop(self, key, timeout=0):
+        await asyncio.sleep(0)  # a real brpop yields; a busy loop would not
+        if self.raws:
+            return key, self.raws.pop(0)
+        self.worker._shutting_down = True
+        return None
+
+
+def test_the_worker_loop_logs_and_skips_a_job_it_cannot_read(tmp_path, monkeypatch, caplog):
+    """A job queued by a web service on another build can fail to parse. It is
+    already off the list, so the loop logs which fields were wrong (never their
+    values, since a job carries the owner's words), skips it, and serves the
+    next job. Nothing is published for it and nothing is put back."""
+    import json
+    import logging
+
+    from paratrooper.web import worker_runner
+    from paratrooper.web.models import JobMessage
+    from paratrooper.web.queue import JobQueue
+
+    private = "the owner's private words"
+    raws = [
+        "not json at all " + private,
+        json.dumps({"job_id": "n1", "thread_id": "c1", "type": "someday", "text": private}),
+        json.dumps({"thread_id": "c1", "text": private}),
+        json.dumps(
+            {"job_id": "n2", "thread_id": "c1", "attachments": "photo.png", "text": private}
+        ),
+        JobMessage(job_id="ok", thread_id="c2", text="hi").model_dump_json(),
+    ]
+    published: list = []
+    requeued: list = []
+
+    class _Queue(JobQueue):
+        async def publish_result(self, thread_id, result):
+            published.append(result)
+
+        async def requeue_front(self, job):
+            requeued.append(job)
+
+        async def subscribe_interrupts(self):
+            await asyncio.sleep(3600)  # nothing interrupts in this scenario
+            if False:
+                yield
+
+    ran: list = []
+
+    async def fake_run_job(job, *, config, auth_mode=None, on_event=None):
+        ran.append(job.job_id)
+        await on_event({"job_id": job.job_id, "kind": "done", "payload": "hi back"})
+        return None
+
+    monkeypatch.setattr(worker_runner, "run_job", fake_run_job)
+
+    redis_fake = _ListRedis(raws)
+    worker = Worker(_Queue(redis_fake), config=plain_config(tmp_path))
+    redis_fake.worker = worker  # the fake stops the loop once the list runs out
+
+    with caplog.at_level(logging.WARNING, logger="paratrooper.web.worker_runner"):
+        _run(worker.run(idle_timeout=0))
+
+    assert ran == ["ok"]
+    assert [r.kind for r in published] == ["working", "done"]
+    assert caplog.text.count("cannot read") == 4
+    assert private not in caplog.text
+    assert requeued == []
+
+
 def test_auth_required(client):
     assert client.post("/api/send", json={"thread_id": "d", "text": "hi"}).status_code == 401
     assert client.get("/api/thread/d").status_code == 401
