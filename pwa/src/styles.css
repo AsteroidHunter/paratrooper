@@ -616,13 +616,23 @@ html, body {
    max-width keeps the block inside the card on a screen too narrow for the
    longest message, where that message wraps rather than the block leaking.
    text-align is set here rather than inherited away from the card: the card
-   centres its own line underneath, and the bubbles must not. */
+   centres its own line underneath, and the bubbles must not.
+   The two margins make the two white gaps the eye sees equal, which equal
+   margins would not: the badge's lowest ink (the version line's baseline and
+   the logo's wheels) sits about 10px above the bottom of its box, and the
+   line underneath starts about 4.4px below the top of its own. Read on the
+   rendered ink, from the badge to the first bubble and from the last bubble's
+   bottom edge to the line's first letters, both come out between 43.0 and
+   43.8px in WebKit and Chromium, at 375x812 and 393x852.
+   The two still add up to the 4.25rem they always did, so the card keeps its
+   height and its place on the screen and only the run moves. Change the
+   badge, the bubbles or the line and measure the ink again. */
 .gate .install-thread {
   display: flex;
   flex-direction: column;
   width: fit-content;
   max-width: 100%;
-  margin: 2.5rem auto 1.75rem;
+  margin: 1.95rem auto 2.3rem;
   text-align: left;
 }
 /* 4px between two bubbles of one run, which is the gap the thread gives them

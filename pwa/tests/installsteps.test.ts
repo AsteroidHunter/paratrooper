@@ -406,6 +406,21 @@ describe("the steps are messages, in the chat's own bubbles", () => {
     expect(installMarkup.match(/class="install-row"/g)).toHaveLength(5);
   });
 
+  it("leaves the same white above the run as below it, without moving the card", () => {
+    // the badge's lowest ink sits about 10px above its box and the line's first
+    // letters about 4.4px below the top of its own, so the margins are unequal
+    // to make the two visible gaps equal (43.0 to 43.8px each, measured on the
+    // rendered ink at 375 and 393 widths in WebKit and Chromium)
+    const [, top, bottom] = /margin:\s*([\d.]+)rem auto ([\d.]+)rem;/.exec(
+      rule(".gate .install-thread"),
+    )!;
+    expect(Number(top)).toBe(1.95);
+    expect(Number(bottom)).toBe(2.3);
+    // and they still add up to what they always did: the card's height, and so
+    // its place on the screen, is unchanged and only the run moves
+    expect(Number(top) + Number(bottom)).toBeCloseTo(4.25, 5);
+  });
+
   it("every bubble starts on the block's own left edge, and keeps its own width", () => {
     // nothing pulls a row off the block's left edge: the rows are stretched
     // across the block and lay their bubble at the start, and nothing centres
