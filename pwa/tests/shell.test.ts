@@ -1510,6 +1510,61 @@ describe("presentation: the plus's 44pt hit square", () => {
   });
 });
 
+// Presentation pins for the plus's drawing. A font glyph sits wherever its
+// font's metrics put it, so the old ＋ character landed 0.7px low and off to
+// the left of the circle's centre. The sign is now a cross drawn about the
+// 50% point of an SVG laid over the whole circle, which the engine places and
+// pixel-snaps exactly as it does the circle; the character stays as the
+// button's accessible name, unpainted.
+describe("presentation: the plus is a drawn cross, centred by geometry", () => {
+  const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+  const bare = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+  const rule = (sel: string): string =>
+    bare.match(new RegExp(`\\n${sel.replace(/[.*]/g, "\\$&")} \\{([^}]*)\\}`))?.[1] ?? "";
+  const attach = rule(".attach");
+  const svg = rule(".attach .plus");
+  const h = rule(".attach .plus-h");
+  const v = rule(".attach .plus-v");
+
+  it("the button keeps ＋ as its text (its name) and carries the cross, hidden from the tree", () => {
+    const button = /<button[^>]*id="attach"[\s\S]*?<\/button>/.exec(main)?.[0] ?? "";
+    expect(button).toMatch(/title="Attach">＋<svg class="plus"/);
+    expect(button).toMatch(/<svg class="plus"\s+aria-hidden="true"/);
+    expect(button).toContain('<rect class="plus-h" />');
+    expect(button).toContain('<rect class="plus-v" />');
+  });
+
+  it("the character is not painted; the cross takes the button's own ink", () => {
+    expect(attach).toContain("-webkit-text-fill-color: transparent");
+    expect(attach).toContain("color: var(--text)");
+    expect(attach).not.toMatch(/\bfont-size:/); // no glyph size left to drift
+    expect(svg).toContain("fill: currentColor");
+  });
+
+  it("the svg covers exactly the circle's box and takes no taps", () => {
+    expect(svg).toContain("position: absolute");
+    expect(svg).toContain("left: 0");
+    expect(svg).toContain("top: 0");
+    expect(svg).toContain("width: 100%");
+    expect(svg).toContain("height: 100%");
+    expect(svg).toContain("pointer-events: none");
+  });
+
+  it("both bars are placed about the 50% point, so any arm or stroke stays centred", () => {
+    expect(attach).toContain("--plus-arm: 15px");
+    expect(attach).toContain("--plus-stroke: 0.9px");
+    expect(h).toContain("x: calc(50% - var(--plus-arm) / 2)");
+    expect(h).toContain("y: calc(50% - var(--plus-stroke) / 2)");
+    expect(h).toContain("width: var(--plus-arm)");
+    expect(h).toContain("height: var(--plus-stroke)");
+    expect(v).toContain("x: calc(50% - var(--plus-stroke) / 2)");
+    expect(v).toContain("y: calc(50% - var(--plus-arm) / 2)");
+    expect(v).toContain("width: var(--plus-stroke)");
+    expect(v).toContain("height: var(--plus-arm)");
+  });
+});
+
 // The composer's focusing tap (the caret-reveal shove, about two keyboard opens
 // in ten). iOS focuses a tapped box with default focus options and reveals the
 // caret by centring the box above the keyboard, which on a bottom composer

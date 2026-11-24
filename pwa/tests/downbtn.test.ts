@@ -521,12 +521,17 @@ describe("presentation — the original font arrow, one layered soft ring", () =
     // No redrawn silhouette anywhere in the chat's markup. Read off the chat
     // rather than off the whole file, which it used to be: the sign-in card's
     // browser face now draws Safari's own share and add symbols, which are on
-    // the phone as a font and nowhere else and so cannot be typed. Nothing in
-    // the thread, the bar or the compose row is drawn that way, and that is
-    // what this pin has always been about.
+    // the phone as a font and nowhere else and so cannot be typed. The one
+    // other drawing in the chat is the ＋'s cross, drawn so it sits on its
+    // circle's centre, which no font glyph did (shell.test.ts pins it). The
+    // arrow itself, what this pin has always been about, is still the font's.
     const chat = /function renderChat\(\)[\s\S]*?\n\}/.exec(main)?.[0] ?? "";
     expect(chat, "renderChat not found").not.toBe("");
-    expect(chat).not.toContain("<svg");
+    const jump = /<button[^>]*id="jump"[\s\S]*?<\/button>/.exec(chat)?.[0] ?? "";
+    expect(jump, "the jump button not found").not.toBe("");
+    expect(jump).not.toContain("<svg");
+    expect(chat.match(/<svg/g)).toHaveLength(1);
+    expect(chat).toContain('＋<svg class="plus"');
     expect(glyphRule).toContain("color: var(--jump-fg)"); // font glyphs paint with color...
     expect(glyphDecl).not.toContain("stroke"); // ...and rim with shadows, never strokes
     expect(glyphDecl).not.toContain("paint-order");

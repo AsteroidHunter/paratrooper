@@ -1503,9 +1503,17 @@ html, body {
   backdrop-filter: blur(16px) saturate(180%);
   -webkit-backdrop-filter: blur(16px) saturate(180%);
   box-shadow: var(--glass-stack-sm);
-  color: var(--text); /* black in light mode (white in dark), not muted grey */
-  font-size: calc(var(--pill-h) * 0.625); /* 1.25rem (21.25px at the 17px root) at the old 34px, in the same ratio, kept accurate */
-  font-weight: 200; /* thin ＋ strokes */
+  color: var(--text); /* black in light mode (white in dark), not muted grey: the ＋'s ink */
+  /* The ＋ is drawn, not typed: .plus below, a cross centred on the circle by
+     geometry. The ＋ character stays in the button as its accessible name, but
+     unpainted, because a font glyph sits wherever its font's metrics put it:
+     at 24.375px and weight 200 it landed 0.7-0.8px low and about 0.3px left
+     of the circle's centre, and drifted further at other sizes. */
+  -webkit-text-fill-color: transparent;
+  /* the cross, tip to tip and its stroke: the old glyph as WebKit drew it at
+     the 39px circle (14.8-15.3px long, 0.88-0.9px of ink) */
+  --plus-arm: 15px;
+  --plus-stroke: 0.9px;
   cursor: pointer;
   flex: none;
   /* the bar bottom-aligns its items (so ＋ holds still when the pill grows),
@@ -1538,6 +1546,35 @@ html, body {
   content: "";
   position: absolute;
   inset: -2.5px; /* (44px - the --pill-h box) / 2 */
+}
+/* The ＋ itself (main.ts renderChat): an inline SVG laid over the whole
+   circle, so the engine places and pixel-snaps it exactly as it does the
+   circle, and two bars drawn about its 50% point, so the cross is centred at
+   any circle size and any arm length. A pseudo-element or a background tile
+   can't do this: Chromium snaps the round circle and the tile separately, up
+   to 0.7px apart. Measured in WebKit at 3x and Chromium at 1x and 2x: within
+   0.05px of the circle's rendered centre. It takes no taps of its own, so a
+   tap on the cross is a tap on the button. */
+.attach .plus {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  fill: currentColor;
+  pointer-events: none;
+}
+.attach .plus-h {
+  x: calc(50% - var(--plus-arm) / 2);
+  y: calc(50% - var(--plus-stroke) / 2);
+  width: var(--plus-arm);
+  height: var(--plus-stroke);
+}
+.attach .plus-v {
+  x: calc(50% - var(--plus-stroke) / 2);
+  y: calc(50% - var(--plus-arm) / 2);
+  width: var(--plus-stroke);
+  height: var(--plus-arm);
 }
 
 /* The ＋ and the keyboard never coexist. While the keyboard is provably up

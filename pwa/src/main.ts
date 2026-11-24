@@ -1280,7 +1280,8 @@ function renderChat(): void {
         </main>
         <div id="pending" class="pending"></div>
         <form id="compose" class="compose">
-          <button type="button" id="attach" class="attach" title="Attach">＋</button>
+          <button type="button" id="attach" class="attach" title="Attach">＋<svg class="plus"
+            aria-hidden="true" focusable="false"><rect class="plus-h" /><rect class="plus-v" /></svg></button>
           <input id="files" type="file" accept="image/*" multiple
             class="filepick" tabindex="-1" aria-hidden="true" />
           <div class="field">
