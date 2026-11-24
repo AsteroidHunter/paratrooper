@@ -2077,11 +2077,12 @@ html, body {
   color: var(--muted);
   font-size: 11px;
   font-weight: 600;
-  /* The label sits under the newest sent bubble, which is the last of its run
-     and carries the tail: the hook reaches 6px under the bubble, so the text
-     starts 7px down (plus the thread's 2px gap) rather than running through
-     the hook's tip. Messages' own label starts 12px under its bubble. */
-  padding: 7px 4px 0;
+  /* The seat Messages gives it, measured on the owner's iPhone at 3x (Messages
+     beside this app, same phone): the word's ink starts 8px under the bubble's
+     body and ends 21px in from the bubble's right edge. 3px of padding (plus
+     the thread's 2px gap) puts the ink there. It still clears the hook, which
+     hangs from the bubble's right end, well to the right of the word. */
+  padding: 3px 20px 0;
 }
 /* the Delivered -> Read flip: a two-phase opacity fade on the inner .rc layer.
    main.ts fades it fully out, swaps the text only once it is invisible (on the
@@ -2122,7 +2123,7 @@ html, body {
 .sendfail {
   align-self: flex-end;
   margin-right: 26px;
-  padding: 7px 4px 0; /* the receipt's clearance: the failed bubble is the run's last and wears the tail */
+  padding: 3px 20px 0; /* the receipt's seat, so the two labels line up */
   color: #ff3b30;
   font-size: 11px;
   font-weight: 600;
