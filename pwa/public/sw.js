@@ -1,10 +1,20 @@
 // Service worker — installability, offline app-shell cache, and INSTANT opens:
 // navigations serve the locally cached shell immediately (no network wait, no
 // white screen) while a background fetch refreshes the cache. Version skew is
-// safe because the page compares its build against /api/health and runs the
-// update flow (overlay -> cache clear -> warm refetch -> reload) on mismatch.
-// Assets cache on first fetch; hashed filenames make new bundles cache-miss.
-const SHELL = "paratrooper-shell-v3";
+// safe because the page compares its build against /api/health at boot and on
+// every socket open, and runs the update flow (overlay -> cache clear -> warm
+// refetch -> reload) on mismatch. Assets cache on first fetch; hashed filenames
+// make new bundles cache-miss. The unhashed files Add to Home Screen reads (the
+// manifest, the icons, and the logo the launch image is painted from) go to the
+// network first, so the app is never offered under an old name or face; v3 kept
+// them cache-first for good, and activate purges it.
+const SHELL = "paratrooper-shell-v4";
+const INSTALL_FILES = [
+  "/manifest.webmanifest",
+  "/icon-192.png",
+  "/icon-512.png",
+  "/splash-logo.png",
+];
 
 self.addEventListener("install", () => self.skipWaiting());
 
@@ -35,7 +45,12 @@ self.addEventListener("fetch", (event) => {
   if (request.mode === "navigate") {
     event.respondWith(
       caches.match("/").then((cached) => {
-        const fresh = fetch(request)
+        // no-cache: the server sends no Cache-Control, so a plain fetch can be
+        // answered for hours by the browser's own cache with the page from
+        // before a deploy. The bare retry is for an engine that refuses options
+        // on a navigation request; offline it only costs a second failed try.
+        const fresh = fetch(request, { cache: "no-cache" })
+          .catch(() => fetch(request))
           .then((resp) => {
             const copy = resp.clone();
             caches.open(SHELL).then((c) => c.put("/", copy));
@@ -44,6 +59,23 @@ self.addEventListener("fetch", (event) => {
           .catch(() => cached ?? Response.error());
         return cached ?? fresh; // stored copy paints NOW; network refreshes behind
       })
+    );
+    return;
+  }
+
+  // install files: network-first (no-cache: the server sends no Cache-Control,
+  // so the browser's own cache must ask it too), the cached copy only offline
+  if (url.origin === self.location.origin && INSTALL_FILES.includes(url.pathname)) {
+    event.respondWith(
+      fetch(request, { cache: "no-cache" })
+        .then((resp) => {
+          if (resp.ok) {
+            const copy = resp.clone();
+            caches.open(SHELL).then((c) => c.put(request, copy));
+          }
+          return resp;
+        })
+        .catch(() => caches.match(request).then((cached) => cached ?? Response.error()))
     );
     return;
   }
