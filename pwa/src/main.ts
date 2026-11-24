@@ -60,6 +60,7 @@ import {
   clearPushLink,
   createPushSetup,
   forgetRegisteredEndpoint,
+  isBraveBrowser,
   lastRegisteredEndpoint,
   registerBody,
   rememberRegisteredEndpoint,
@@ -7472,6 +7473,9 @@ async function publish(pr: string, btn: HTMLButtonElement): Promise<void> {
 }
 
 // --- web push: centered opt-in popup, silent repair on later opens ----------
+//
+// Brave, by its own check, is never offered alerts, and a setup that fails
+// after permission was granted shows no box; push.ts holds that rule.
 
 function urlBase64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
   const padding = "=".repeat((4 - (base64.length % 4)) % 4);
@@ -7601,7 +7605,7 @@ function beginPushDialogExit(): void {
 function cancelPushDialogExit(): void {
   const dialog = document.getElementById("push-dialog") as HTMLElement | null;
   const kind = pushNotifications?.state().kind;
-  if (dialog && kind && ["enable", "denied", "retry"].includes(kind)) {
+  if (dialog && kind && ["enable", "denied"].includes(kind)) {
     dialog.classList.remove("alert-leaving");
   }
 }
@@ -7654,7 +7658,7 @@ function renderPushState(state: PushState): void {
   // Read before the dataset below is rewritten: while a card is on screen, or
   // still fading off it, that attribute names the box the screen is holding. A
   // different one may not be built over it — it waits for the exit.
-  const prompt = ["enable", "denied", "retry"].includes(state.kind);
+  const prompt = ["enable", "denied"].includes(state.kind);
   if (prompt && pushDialogCanShow && !dialog.hidden && dialog.dataset.pushState !== state.kind) {
     chainPushDialog(dialog, state);
     return;
@@ -7703,12 +7707,8 @@ function renderPushState(state: PushState): void {
     showAlert(dialog);
     return;
   }
-  // Permission was granted, but browser subscription or server registration
-  // failed. This retries setup without reopening the native permission prompt.
-  copy.textContent = "Notifications couldn’t be enabled.";
-  action.hidden = false;
-  action.textContent = "Retry";
-  showAlert(dialog);
+  // A setup that fails after permission was granted has no box: push.ts leaves
+  // the card off and the next open or return to the app tries again, quietly.
 }
 
 function pushApisSupported(reg: ServiceWorkerRegistration): boolean {
@@ -7733,6 +7733,7 @@ function startPushNotifications(): void {
 
   pushNotifications = createPushSetup<PushSubscription>({
     supported: () => pushApisSupported(reg),
+    needsExtraSteps: () => isBraveBrowser(navigator),
     permission: () => Notification.permission,
     requestPermission: () => Notification.requestPermission(),
     loadPublicKey: async () => {
@@ -7744,7 +7745,13 @@ function startPushNotifications(): void {
       publicKeyForWorker = body.key;
       return body.key;
     },
-    getSubscription: () => reg.pushManager.getSubscription(),
+    getSubscription: async () => {
+      // A worker still installing makes subscribe fail ("no active Service
+      // Worker"), so nothing is asked of the push manager until the worker is
+      // active.
+      await navigator.serviceWorker.ready;
+      return reg.pushManager.getSubscription();
+    },
     subscribe: (publicKey) =>
       reg.pushManager.subscribe({
         userVisibleOnly: true,

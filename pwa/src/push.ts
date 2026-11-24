@@ -5,6 +5,12 @@
 // The VAPID public key has already been loaded by check(), so the native prompt
 // stays on that tap's user-activation stack (required by iOS).
 
+// Alerts are only offered where they can work. Brave, when it says it is Brave,
+// is never offered them: its default build cannot reach a push service until a
+// setting is switched on. There is no error card and no Retry: a setup that
+// fails after permission was granted leaves the card off and is tried again,
+// quietly, on the next open or return to the app.
+
 // The other half of this module is the rotation bookkeeping at the bottom: the
 // address a push goes to can change while the app is closed, so every
 // registration names the address it replaces, and the service worker is left a
@@ -18,11 +24,12 @@ export type PushState =
   | { kind: "enable" }
   | { kind: "requesting" }
   | { kind: "active" }
-  | { kind: "denied" }
-  | { kind: "retry" };
+  | { kind: "denied" };
 
 export interface PushDependencies<Subscription> {
   supported(): boolean;
+  /** Brave, by its own check: never offered alerts. False on any doubt. */
+  needsExtraSteps(): Promise<boolean>;
   permission(): PushPermission;
   requestPermission(): Promise<PushPermission>;
   loadPublicKey(): Promise<string | null>;
@@ -68,7 +75,7 @@ export function createPushSetup<Subscription>(
     // Not Now suppresses only Paratrooper's own prompt states. Checks keep
     // running, and active/granted repair is never suppressed, so changing
     // permission in iPhone Settings during this page session still converges.
-    const promptSuppressed = dismissed && ["enable", "denied", "retry"].includes(next.kind);
+    const promptSuppressed = dismissed && ["enable", "denied"].includes(next.kind);
     const visible: PushState = promptSuppressed ? { kind: "hidden" } : next;
     current = visible;
     deps.render(visible);
@@ -82,9 +89,13 @@ export function createPushSetup<Subscription>(
     }
   };
 
-  const showSetupFailure = (mine: number): void => {
+  // Permission withdrawn mid-setup gets the Settings box it always got. Any
+  // other failure (no push address from the browser, a refused or failed
+  // registration) leaves the card off for the next open to try again, and
+  // nothing here shows a card for the failure itself.
+  const setupFailed = (mine: number): void => {
     if (!live(mine)) return;
-    show(permissionNow() === "denied" ? { kind: "denied" } : { kind: "retry" }, mine);
+    show(permissionNow() === "denied" ? { kind: "denied" } : { kind: "hidden" }, mine);
   };
 
   const ensureSubscription = async (mine: number, key: string): Promise<void> => {
@@ -96,7 +107,15 @@ export function createPushSetup<Subscription>(
       await deps.registerSubscription(subscription);
       show({ kind: "active" }, mine);
     } catch {
-      showSetupFailure(mine);
+      setupFailed(mine);
+    }
+  };
+
+  const needsExtraSteps = async (): Promise<boolean> => {
+    try {
+      return (await deps.needsExtraSteps()) === true;
+    } catch {
+      return false; // a check that cannot answer is not a reason to stay quiet
     }
   };
 
@@ -132,10 +151,6 @@ export function createPushSetup<Subscription>(
     // settling. A resume check must not supersede the user's in-flight choice.
     if (stopped || current.kind === "requesting") return;
 
-    // If a granted-state repair already failed, a temporary key-route outage
-    // must not erase its Retry control. Initial key discovery still stays
-    // quiet because we cannot claim the server has configured push yet.
-    const preserveRetry = current.kind === "retry";
     const mine = ++generation;
     publicKey = null;
     if (!deps.supported()) {
@@ -143,15 +158,19 @@ export function createPushSetup<Subscription>(
       return;
     }
     show({ kind: "checking" }, mine);
+    if (await needsExtraSteps()) {
+      show({ kind: "hidden" }, mine);
+      return;
+    }
+    if (!live(mine)) return;
 
     let key: string | null;
     try {
       key = await deps.loadPublicKey();
     } catch {
       // We cannot truthfully offer notification setup until the server has
-      // confirmed a key. A later visibility/open check retries this quietly;
-      // an already-earned setup Retry remains available meanwhile.
-      show(preserveRetry ? { kind: "retry" } : { kind: "hidden" }, mine);
+      // confirmed a key. A later visibility/open check retries this quietly.
+      show({ kind: "hidden" }, mine);
       return;
     }
     if (!live(mine)) return;
@@ -164,7 +183,7 @@ export function createPushSetup<Subscription>(
 
     const permission = permissionNow();
     if (!permission) {
-      show(preserveRetry ? { kind: "retry" } : { kind: "hidden" }, mine);
+      show({ kind: "hidden" }, mine);
       return;
     }
     await handlePermission(permission, mine, key);
@@ -192,15 +211,11 @@ export function createPushSetup<Subscription>(
   };
 
   const action = (): void => {
-    if (current.kind === "enable") {
-      requestFromGesture();
-      return;
-    }
-    if (current.kind === "retry") void check();
+    if (current.kind === "enable") requestFromGesture();
   };
 
   const dismiss = (): void => {
-    if (!["enable", "denied", "retry"].includes(current.kind)) return;
+    if (!["enable", "denied"].includes(current.kind)) return;
     dismissed = true;
     show({ kind: "hidden" });
   };
@@ -214,6 +229,24 @@ export function createPushSetup<Subscription>(
   };
 
   return { check, action, dismiss, stop, state: () => current };
+}
+
+// --- browsers that need extra steps -----------------------------------------
+//
+// Brave can say so before anything is asked: its documented check,
+// navigator.brave.isBrave(), answers true, and the browser's own permission
+// prompt is never opened. Nothing is remembered about the answer; it is asked
+// again on every check.
+
+/** Brave, by its own documented check. A check that is missing or throws: no. */
+export async function isBraveBrowser(nav: unknown): Promise<boolean> {
+  try {
+    const brave = (nav as { brave?: { isBrave?: unknown } } | null | undefined)?.brave;
+    if (!brave || typeof brave.isBrave !== "function") return false;
+    return (await (brave.isBrave as () => unknown).call(brave)) === true;
+  } catch {
+    return false;
+  }
 }
 
 // --- endpoint rotation -------------------------------------------------------

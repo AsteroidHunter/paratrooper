@@ -11,6 +11,7 @@ import {
   clearPushLink,
   createPushSetup,
   forgetRegisteredEndpoint,
+  isBraveBrowser,
   lastRegisteredEndpoint,
   registerBody,
   rememberRegisteredEndpoint,
@@ -28,6 +29,8 @@ interface HarnessOptions {
   key?: string | null;
   subscription?: FakeSubscription | null;
   answer?: PushPermission;
+  /** what navigator looks like to the Brave check; a plain browser if unset */
+  navigator?: unknown;
 }
 
 function harness(options: HarnessOptions = {}) {
@@ -36,6 +39,7 @@ function harness(options: HarnessOptions = {}) {
   const created = { id: "new" };
   const states: PushState[] = [];
   const supported = vi.fn(() => options.supported ?? true);
+  const needsExtraSteps = vi.fn(() => isBraveBrowser(options.navigator ?? {}));
   const loadPublicKey = vi.fn(async () =>
     Object.prototype.hasOwnProperty.call(options, "key") ? options.key! : "public-key",
   );
@@ -45,9 +49,10 @@ function harness(options: HarnessOptions = {}) {
     subscription = created;
     return created;
   });
-  const registerSubscription = vi.fn(async () => undefined);
+  const registerSubscription = vi.fn(async (_subscription: FakeSubscription) => undefined);
   const setup = createPushSetup<FakeSubscription>({
     supported,
+    needsExtraSteps,
     permission: () => permission,
     requestPermission,
     loadPublicKey,
@@ -60,6 +65,7 @@ function harness(options: HarnessOptions = {}) {
     setup,
     states,
     supported,
+    needsExtraSteps,
     loadPublicKey,
     requestPermission,
     getSubscription,
@@ -67,6 +73,18 @@ function harness(options: HarnessOptions = {}) {
     registerSubscription,
     setPermission: (next: PushPermission) => { permission = next; },
   };
+}
+
+/** The states that put a box on screen, out of everything a harness rendered. */
+function boxes(states: PushState[]): string[] {
+  return states.map((state) => state.kind).filter((kind) => kind === "enable" || kind === "denied");
+}
+
+/** What Brave's subscribe answers with Google's push services switched off. */
+function braveSubscribeError(): Error {
+  const error = new Error("Registration failed - push service error");
+  error.name = "AbortError";
+  return error;
 }
 
 describe("push state check", () => {
@@ -177,18 +195,6 @@ describe("session-only Not Now dismissal", () => {
     h.setup.action();
     expect(h.setup.state()).toEqual({ kind: "hidden" });
     expect(h.requestPermission).not.toHaveBeenCalled();
-  });
-
-  it("can hide a Retry popup while later checks continue repair silently", async () => {
-    const h = harness({ permission: "granted" });
-    h.registerSubscription.mockRejectedValueOnce(new Error("server unavailable"));
-    await h.setup.check();
-    expect(h.setup.state()).toEqual({ kind: "retry" });
-    h.setup.dismiss();
-    expect(h.setup.state()).toEqual({ kind: "hidden" });
-    await h.setup.check();
-    expect(h.registerSubscription).toHaveBeenCalledTimes(2);
-    expect(h.setup.state()).toEqual({ kind: "active" });
   });
 });
 
@@ -325,49 +331,129 @@ describe("the direct user-gesture permission action", () => {
   });
 });
 
-describe("recoverable subscription setup failures", () => {
-  it("offers Retry after subscribe fails and completes on the next action", async () => {
-    const h = harness({ permission: "granted" });
-    h.subscribe.mockRejectedValueOnce(new Error("push service unavailable"));
+describe("Brave is never offered alerts", () => {
+  const brave = { brave: { isBrave: async () => true } };
+
+  it("shows no card and never asks for permission when Brave says it is Brave", async () => {
+    const h = harness({ permission: "default", navigator: brave });
     await h.setup.check();
-    expect(h.setup.state()).toEqual({ kind: "retry" });
+    expect(h.setup.state()).toEqual({ kind: "hidden" });
+    expect(boxes(h.states)).toEqual([]);
+    h.setup.action(); // nothing is on screen to tap, and nothing reaches the browser
+    expect(h.requestPermission).not.toHaveBeenCalled();
+    expect(h.loadPublicKey).not.toHaveBeenCalled();
+    expect(h.subscribe).not.toHaveBeenCalled();
+  });
+
+  it("leaves a granted Brave alone too, with nothing subscribed or posted", async () => {
+    const h = harness({ permission: "granted", navigator: brave });
+    await h.setup.check();
+    expect(h.setup.state()).toEqual({ kind: "hidden" });
+    expect(h.getSubscription).not.toHaveBeenCalled();
+    expect(h.registerSubscription).not.toHaveBeenCalled();
+  });
+
+  it("asks again on every check: the check is the record", async () => {
+    const h = harness({ navigator: brave });
+    await h.setup.check();
+    await h.setup.check();
+    expect(h.needsExtraSteps).toHaveBeenCalledTimes(2);
+  });
+
+  it("falls through to the ordinary card when the check is missing or throws", async () => {
+    const missing = [{}, { brave: {} }, { brave: { isBrave: "yes" } }, null, undefined];
+    const throwing = [
+      { brave: { isBrave: () => { throw new Error("switched off on this site"); } } },
+      { brave: { isBrave: async () => { throw new Error("switched off on this site"); } } },
+      { get brave() { throw new Error("no access"); } },
+    ];
+    for (const navigator of [...missing, ...throwing]) {
+      expect(await isBraveBrowser(navigator)).toBe(false);
+      const h = harness({ permission: "default", navigator: navigator ?? {} });
+      await h.setup.check();
+      expect(h.setup.state()).toEqual({ kind: "enable" });
+    }
+  });
+
+  it("takes only a plain true as Brave", async () => {
+    expect(await isBraveBrowser({ brave: { isBrave: async () => true } })).toBe(true);
+    expect(await isBraveBrowser({ brave: { isBrave: () => true } })).toBe(true);
+    expect(await isBraveBrowser({ brave: { isBrave: async () => false } })).toBe(false);
+    expect(await isBraveBrowser({ brave: { isBrave: async () => "true" } })).toBe(false);
+  });
+
+  it("falls through when the check itself rejects inside the setup", async () => {
+    const h = harness({ permission: "default" });
+    h.needsExtraSteps.mockRejectedValueOnce(new Error("check went away"));
+    await h.setup.check();
+    expect(h.setup.state()).toEqual({ kind: "enable" });
+  });
+});
+
+describe("a working browser is offered alerts as before", () => {
+  it("gets the Enable / Not Now card, and Enable leads to an active registration", async () => {
+    const h = harness({ permission: "default", navigator: {} });
+    await h.setup.check();
+    expect(h.setup.state()).toEqual({ kind: "enable" });
+    h.setPermission("granted");
     h.setup.action();
     await vi.waitFor(() => expect(h.setup.state()).toEqual({ kind: "active" }));
+    expect(h.registerSubscription).toHaveBeenCalledWith({ id: "new" });
+  });
+});
+
+describe("a setup that fails after permission was granted stays quiet and is tried again", () => {
+  it("a subscribe AbortError leaves the card off, and the next check subscribes", async () => {
+    const h = harness({ permission: "granted" });
+    h.subscribe.mockRejectedValueOnce(braveSubscribeError());
+    await h.setup.check();
+    expect(h.setup.state()).toEqual({ kind: "hidden" });
+    expect(boxes(h.states)).toEqual([]);
+    expect(h.registerSubscription).not.toHaveBeenCalled();
+    await h.setup.check();
+    expect(h.setup.state()).toEqual({ kind: "active" });
     expect(h.subscribe).toHaveBeenCalledTimes(2);
   });
 
-  it("does not erase an earned Retry control when its next key check is offline", async () => {
-    const h = harness({ permission: "granted" });
-    h.subscribe.mockRejectedValueOnce(new Error("push service unavailable"));
+  it("the same from the Enable tap: the browser's prompt, then nothing at all", async () => {
+    const h = harness({ permission: "default", answer: "granted" });
+    h.subscribe.mockRejectedValueOnce(braveSubscribeError());
     await h.setup.check();
-    expect(h.setup.state()).toEqual({ kind: "retry" });
-    h.loadPublicKey.mockRejectedValueOnce(new Error("offline"));
+    expect(h.setup.state()).toEqual({ kind: "enable" });
+    h.setPermission("granted");
     h.setup.action();
-    await vi.waitFor(() => expect(h.loadPublicKey).toHaveBeenCalledTimes(2));
-    expect(h.setup.state()).toEqual({ kind: "retry" });
+    await vi.waitFor(() => expect(h.subscribe).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(h.setup.state()).toEqual({ kind: "hidden" }));
+    expect(h.states.at(-1)).toEqual({ kind: "hidden" });
   });
 
-  it("offers Retry after backend registration fails and reuses the browser subscription", async () => {
-    const existing = { id: "existing" };
-    const h = harness({ permission: "granted", subscription: existing });
-    h.registerSubscription.mockRejectedValueOnce(new Error("server unavailable"));
-    await h.setup.check();
-    expect(h.setup.state()).toEqual({ kind: "retry" });
-    h.setup.action();
-    await vi.waitFor(() => expect(h.setup.state()).toEqual({ kind: "active" }));
-    expect(h.subscribe).not.toHaveBeenCalled();
-    expect(h.registerSubscription).toHaveBeenCalledTimes(2);
-  });
-
-  it("reuses a newly created browser subscription when only its registration failed", async () => {
+  it("a failed registration leaves it hidden, and the next check reuses the browser's address", async () => {
     const h = harness({ permission: "granted" });
-    h.registerSubscription.mockRejectedValueOnce(new Error("server unavailable"));
+    h.registerSubscription.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     await h.setup.check();
-    expect(h.setup.state()).toEqual({ kind: "retry" });
-    h.setup.action();
-    await vi.waitFor(() => expect(h.setup.state()).toEqual({ kind: "active" }));
+    expect(h.setup.state()).toEqual({ kind: "hidden" });
+    expect(boxes(h.states)).toEqual([]);
+    await h.setup.check();
+    expect(h.setup.state()).toEqual({ kind: "active" });
     expect(h.subscribe).toHaveBeenCalledTimes(1);
     expect(h.registerSubscription).toHaveBeenCalledTimes(2);
+  });
+
+  it("a browser that cannot even read its subscription stays quiet the same way", async () => {
+    const h = harness({ permission: "granted" });
+    h.getSubscription.mockRejectedValueOnce(new Error("push service error"));
+    await h.setup.check();
+    expect(h.setup.state()).toEqual({ kind: "hidden" });
+    expect(boxes(h.states)).toEqual([]);
+  });
+
+  it("a key check that fails stays quiet and is tried again on the next open", async () => {
+    const h = harness({ permission: "granted" });
+    h.loadPublicKey.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await h.setup.check();
+    expect(h.setup.state()).toEqual({ kind: "hidden" });
+    await h.setup.check();
+    expect(h.setup.state()).toEqual({ kind: "active" });
   });
 
   it("switches a setup failure to denied guidance if permission changed meanwhile", async () => {
@@ -380,6 +466,17 @@ describe("recoverable subscription setup failures", () => {
     expect(h.setup.state()).toEqual({ kind: "denied" });
   });
 
+  it("shows nothing when permission went back to default mid-setup", async () => {
+    const h = harness({ permission: "granted" });
+    h.subscribe.mockImplementationOnce(async () => {
+      h.setPermission("default");
+      throw new Error("permission reset");
+    });
+    await h.setup.check();
+    expect(h.setup.state()).toEqual({ kind: "hidden" });
+    expect(boxes(h.states)).toEqual([]);
+  });
+
   it("discards late async work after logout", async () => {
     let resolveKey!: (value: string | null) => void;
     const h = harness();
@@ -387,11 +484,21 @@ describe("recoverable subscription setup failures", () => {
       new Promise<string | null>((resolve) => { resolveKey = resolve; }),
     );
     const checking = h.setup.check();
+    await vi.waitFor(() => expect(h.loadPublicKey).toHaveBeenCalledTimes(1));
     h.setup.stop();
     resolveKey("public-key");
     await checking;
     expect(h.setup.state()).toEqual({ kind: "hidden" });
     expect(h.requestPermission).not.toHaveBeenCalled();
+  });
+
+  it("asks the server nothing when logout lands during the Brave check", async () => {
+    const h = harness();
+    const checking = h.setup.check();
+    h.setup.stop();
+    await checking;
+    expect(h.loadPublicKey).not.toHaveBeenCalled();
+    expect(h.setup.state()).toEqual({ kind: "hidden" });
   });
 });
 
@@ -581,6 +688,7 @@ const DELAY_MS = millis("PUSH_DIALOG_DELAY_MS");
 const ENABLE_COPY = "Enable notifications from your Paratrooper?";
 const DENIED_COPY =
   "Notifications could not be turned on. Re-enable them by going to Settings → Notifications → Paratrooper.";
+// the box a failed setup used to put up, which no longer exists
 const RETRY_COPY = "Notifications couldn’t be enabled.";
 
 describe("centered notification popup wiring", () => {
@@ -627,22 +735,17 @@ describe("centered notification popup wiring", () => {
     expect(renderState).toContain('action.textContent = "Enable"');
   });
 
-  it("uses the same popup for denied guidance and retry actions", () => {
+  it("uses the popup for denied guidance, with one Ok", () => {
     const renderState = sourceBetween("function renderPushState(", "function pushApisSupported(");
     const denied = renderState.slice(
       renderState.indexOf('state.kind === "denied"'),
-      renderState.indexOf("// Permission was granted"),
+      renderState.indexOf("// A setup that fails after permission was granted"),
     );
-    const retry = renderState.slice(renderState.indexOf("// Permission was granted"));
     expect(renderState).toContain(DENIED_COPY);
     expect(renderState).not.toContain("->"); // real arrows, never the ASCII pair
-    expect(renderState).toContain(RETRY_COPY);
     expect(renderState).toContain("notNow.hidden = false");
     expect(denied).not.toContain("action.hidden = false"); // one pill, and it is Ok
     expect(denied).toContain('notNow.textContent = "Ok"');
-    expect(retry).toContain("action.hidden = false");
-    expect(retry).toContain('action.textContent = "Retry"');
-    expect(retry).not.toContain("notNow.textContent"); // Retry keeps Not Now
   });
 
   it("routes Enable directly into the synchronous action boundary", () => {
@@ -732,6 +835,28 @@ describe("centered notification popup wiring", () => {
     expect(start).toContain("key: publicKeyForWorker");
     expect(start).toContain("token,"); // the same bearer authHeaders() sends
     expect(start).toContain("endpoint: subscription.endpoint");
+  });
+
+  it("asks Brave through push.ts's own helper", () => {
+    const start = sourceBetween("function startPushNotifications(", "// --- boot");
+    expect(start).toContain("needsExtraSteps: () => isBraveBrowser(navigator),");
+  });
+
+  it("touches the push manager only once the worker is active", () => {
+    // a subscribe before then fails with "no active Service Worker"
+    const start = sourceBetween("function startPushNotifications(", "// --- boot");
+    const ready = start.indexOf("await navigator.serviceWorker.ready;");
+    expect(ready).toBeGreaterThan(-1);
+    expect(ready).toBeLessThan(start.indexOf("reg.pushManager.getSubscription()"));
+    expect(ready).toBeLessThan(start.indexOf("reg.pushManager.subscribe("));
+  });
+
+  it("has no Retry box and no route back into setup from the card", () => {
+    const block = sourceBetween("function cancelPushDialogExit(", "function startPushNotifications(");
+    expect(block).not.toContain(RETRY_COPY);
+    expect(block).not.toContain('"Retry"');
+    expect(block).not.toContain('"retry"');
+    expect(readFileSync(new URL("../src/push.ts", import.meta.url), "utf8")).not.toContain('"retry"');
   });
 
   it("unregisters this device on log out, both ends of the registration", () => {
@@ -925,12 +1050,13 @@ describe("the alert's boxes, one at a time", () => {
     expect(h.action.hidden).toBe(true); // one pill: there is nothing else to do
   });
 
-  it("leaves the Retry box as it was", () => {
+  it("puts nothing up for the states that are not a question", () => {
     const h = opened();
-    h.render({ kind: "retry" });
-    expect(h.copy.textContent).toBe(RETRY_COPY);
-    expect([h.notNow.hidden, h.notNow.textContent]).toEqual([false, "Not Now"]);
-    expect([h.action.hidden, h.action.textContent]).toEqual([false, "Retry"]);
+    for (const kind of ["hidden", "checking", "requesting", "active"] as const) {
+      h.render({ kind });
+      expect(h.dialog.hidden, kind).toBe(true);
+      expect(h.copy.textContent, kind).toBe("");
+    }
   });
 
   it("hands over: the box on screen leaves whole before the next one arrives", () => {
