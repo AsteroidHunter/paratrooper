@@ -44,6 +44,16 @@ describe("outbox put/getAll/del", () => {
     expect([...new Uint8Array(f.buf)]).toEqual([1, 2, 3, 255, 0, 42]);
   });
 
+  it("keeps the key a photo is still stored under, for the next Try Again", async () => {
+    const buf = bytes(9, 8, 7);
+    const stored = { name: "p.jpg", type: "image/jpeg", buf, key: "1700000000-abc.jpg", until: 42 };
+    await outbox.put(rec({ id: "staged", files: [stored, { name: "q.jpg", type: "image/jpeg", buf }] }));
+    const [back] = await outbox.getAll();
+    expect(back.files[0].key).toBe("1700000000-abc.jpg");
+    expect(back.files[0].until).toBe(42);
+    expect(back.files[1].key).toBeUndefined(); // never uploaded: nothing to reuse
+  });
+
   it("del removes one record and leaves the rest", async () => {
     await outbox.put(rec({ id: "a" }));
     await outbox.put(rec({ id: "b" }));

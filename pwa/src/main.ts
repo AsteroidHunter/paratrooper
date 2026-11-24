@@ -55,6 +55,8 @@ import {
 } from "./photofit";
 import type { Dims } from "./photofit";
 import { WAIT_CLASS, createPhotoQueue, nearMargin } from "./photolazy";
+import { reusableKey, stagedUntil } from "./photoreuse";
+import type { StagedUpload } from "./photoreuse";
 import { receiptFor } from "./receipts";
 import {
   clearPushLink,
@@ -7134,14 +7136,25 @@ async function showUploadRefusal(response: Response): Promise<void> {
   if (detail) localBubble("agent", "error", `⚠ ${detail}`);
 }
 
+// Each photo already in the server's store, by the file it came from: a Try
+// Again sends that key again while the photo is still there, rather than a
+// second upload of up to 25 MB (photoreuse.ts).
+const stagedUploads = new WeakMap<File, StagedUpload>();
+
 async function transmit(
   w: HTMLElement, text: string, files: File[], retractSeqs: number[] = [],
 ): Promise<void> {
   const keys: string[] = [];
   for (const file of files) {
+    const reused = reusableKey(stagedUploads.get(file), Date.now());
+    if (reused) {
+      keys.push(reused); // uploaded on an earlier try of this send, still stored
+      continue;
+    }
     const fd = new FormData();
     fd.append("file", file);
     let r: Response;
+    const uploadedAt = Date.now(); // before the request: the store's clock starts after
     try {
       r = await fetch("/api/upload", { method: "POST", headers: authHeaders(), body: fd });
     } catch {
@@ -7154,7 +7167,10 @@ async function transmit(
       await showUploadRefusal(r);
       return markFailed(w, text, files);
     }
-    keys.push((await r.json()).inbox_key);
+    const staged = (await r.json()) as { inbox_key: string; expires_in?: unknown };
+    keys.push(staged.inbox_key);
+    const until = stagedUntil(uploadedAt, staged.expires_in);
+    if (until !== null) stagedUploads.set(file, { key: staged.inbox_key, until });
   }
   let resp: Response;
   try {
@@ -7268,7 +7284,13 @@ function persistFailed(id: string, ts: number, text: string, files: File[]): voi
     try {
       const stored: OutboxRecord["files"] = [];
       for (const f of files) {
-        stored.push({ name: f.name, type: f.type, buf: await f.arrayBuffer() });
+        // the key it is still stored under, so a Try Again after a reopen
+        // sends it again instead of uploading the photo twice
+        const staged = stagedUploads.get(f);
+        stored.push({
+          name: f.name, type: f.type, buf: await f.arrayBuffer(),
+          ...(staged ? { key: staged.key, until: staged.until } : {}),
+        });
       }
       await outboxPut({ id, text, files: stored, ts });
     } catch {
@@ -7370,7 +7392,12 @@ async function restoreOutbox(): Promise<void> {
   const prevSuppress = suppressAnim;
   suppressAnim = true; // a batch of restored bubbles must not pop one by one
   for (const rec of records) {
-    const files = rec.files.map((f) => new File([f.buf], f.name, { type: f.type }));
+    const files = rec.files.map((f) => {
+      const file = new File([f.buf], f.name, { type: f.type });
+      // an upload from before the reopen, reused while still stored (transmit)
+      if (f.key && typeof f.until === "number") stagedUploads.set(file, { key: f.key, until: f.until });
+      return file;
+    });
     // seated by the time it was WRITTEN, not appended at the end: the record is
     // a message composed before everything the server has since accepted, so it
     // comes back among them, exactly where a live failure would be standing
