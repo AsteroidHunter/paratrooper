@@ -2646,9 +2646,14 @@ def test_coordinator_has_pending():
 class _FakeRender:
     def __init__(self):
         self.suspended = 0
+        self.resumed = 0
 
     async def suspend_worker(self):
         self.suspended += 1
+        return True
+
+    async def resume_worker(self):
+        self.resumed += 1
         return True
 
 
@@ -2865,6 +2870,88 @@ def test_start_up_survives_a_failing_drain_check(tmp_path, monkeypatch):
         assert asked == [1]  # the check ran, and its failure went no further
         assert state.linger_task is None  # a check that failed arms nothing
         assert c.get("/api/health").json()["ok"] is True
+
+
+_CHAT_URL = "/ws?token=tok&thread=d&since=0"
+
+
+def test_opening_the_chat_wakes_the_worker_at_most_once_a_minute(tmp_path, monkeypatch):
+    """Every open of the chat makes the socket, so that is where the sleeping
+    worker is woken: its cold start then runs while the owner reads and types.
+    One Render call a minute however often the socket reconnects, and Render's
+    own health check never wakes anything."""
+    import time
+
+    import paratrooper.web.app as app_mod
+
+    now = [1000.0]
+    monkeypatch.setattr(app_mod, "_clock", lambda: now[0])
+    render, queue = _FakeRender(), _FakeJobQueue(0)
+    with TestClient(_booted_app(tmp_path, monkeypatch, render, queue)) as c:
+        state = c.app.state.app_state
+        booted = state.linger_task  # the countdown boot armed for an idle worker
+        with c.websocket_connect(_CHAT_URL):
+            assert _eventually(lambda: render.resumed == 1)
+            # the open re-armed the countdown, so an open that never sends still
+            # lets the worker sleep
+            assert _eventually(lambda: state.linger_task is not booted)
+            assert state.linger_task is not None and not state.linger_task.done()
+        for later in (1000.0, 1059.0):  # inside the minute: nothing more
+            now[0] = later
+            with c.websocket_connect(_CHAT_URL):
+                time.sleep(0.2)
+            assert render.resumed == 1
+        now[0] = 1061.0  # past it: the worker is woken again
+        with c.websocket_connect(_CHAT_URL):
+            assert _eventually(lambda: render.resumed == 2)
+        for _ in range(3):  # Render's health check wakes nothing
+            assert c.get("/api/health").json()["ok"] is True
+        time.sleep(0.2)
+        assert render.resumed == 2
+
+
+def test_a_refused_socket_wakes_nothing(tmp_path, monkeypatch):
+    """The wake sits after the token check, so a caller who is not signed in
+    cannot be what keeps the worker awake."""
+    import time
+
+    from starlette.websockets import WebSocketDisconnect
+
+    render, queue = _FakeRender(), _FakeJobQueue(0)
+    with TestClient(_booted_app(tmp_path, monkeypatch, render, queue)) as c:
+        with pytest.raises(WebSocketDisconnect) as refused:
+            with c.websocket_connect("/ws?token=wrong&thread=d&since=0") as sock:
+                sock.receive_json()
+        assert refused.value.code == 4401
+        time.sleep(0.2)
+        assert render.resumed == 0
+        assert c.app.state.app_state.wake_task is None
+
+
+def test_an_open_with_work_still_queued_wakes_the_worker_but_arms_no_countdown(
+    tmp_path, monkeypatch
+):
+    """A job waiting in the list is what the worker is for: the open resumes it,
+    and the countdown to suspend stays unarmed until that work has drained."""
+    render, queue = _FakeRender(), _FakeJobQueue(1)
+    with TestClient(_booted_app(tmp_path, monkeypatch, render, queue)) as c:
+        state = c.app.state.app_state
+        assert state.linger_task is None  # boot saw pending work and armed nothing
+        with c.websocket_connect(_CHAT_URL):
+            assert _eventually(lambda: render.resumed == 1)
+            assert _eventually(lambda: queue.polls >= 2)  # the open asked the drain check too
+            assert state.linger_task is None
+
+
+def test_an_open_without_render_control_has_nothing_to_wake(client):
+    """Without the cost saver the worker runs always-on: the open arms no
+    countdown and starts no resume call."""
+    state = client.app.state.app_state
+    assert state.render is None
+    with client.websocket_connect(_CHAT_URL):
+        pass
+    assert state.linger_task is None
+    assert state.wake_task is None
 
 
 def test_worker_traffic_drops_a_countdown_armed_blind():

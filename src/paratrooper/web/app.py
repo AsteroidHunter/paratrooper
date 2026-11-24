@@ -262,6 +262,14 @@ def context_line(event: ThreadEvent) -> str | None:
 # of an active conversation doesn't pay the ~30-60s cold boot
 DEFAULT_LINGER_S = 300.0
 
+# Opening the app wakes the worker at most once per this many seconds, so a
+# burst of socket reconnects cannot hammer Render's API.
+WAKE_INTERVAL_S = 60.0
+
+# the clock the wake throttle reads; a name of its own so a test can move it
+# without moving the event loop's clock with it
+_clock = time.monotonic
+
 
 def _linger_seconds() -> float:
     raw = os.environ.get("PARATROOPER_WORKER_LINGER_S", "")
@@ -340,6 +348,10 @@ class AppState:
     # A socket with no row here has never said anything: see _on_screen.
     presence: dict[WebSocket, Presence] = field(default_factory=dict)
     relay_task: asyncio.Task | None = None
+    # the wake: when the worker was last resumed (``_clock``), and the resume
+    # call running in the background so an open never waits on Render
+    last_wake: float | None = None
+    wake_task: asyncio.Task | None = None
     push_tasks: set[asyncio.Task[None]] = field(default_factory=set)
 
     def __post_init__(self) -> None:
@@ -417,6 +429,29 @@ async def _enqueue_job(
     if state.render:  # wake the worker; the job waits durably in the list meanwhile
         _cancel_linger(state)  # new work: a pending suspend countdown must not fire now
         await state.render.resume_worker()
+
+
+async def _resume_quietly(state: AppState) -> None:
+    try:
+        if state.render is not None:
+            await state.render.resume_worker()
+    except Exception as exc:  # best-effort like every render call
+        logger.warning("wake: resuming the worker failed: %s", exc)
+
+
+async def _wake_worker(state: AppState) -> None:
+    """Opening the app wakes the sleeping worker, so its 30 to 60 second cold
+    start runs while the owner reads and types, not after the send. At most one
+    Render call a minute, made in the background so the socket never waits on
+    it. Then the linger countdown is (re)armed when nothing is pending, so an
+    open that never sends still lets the worker sleep."""
+    if state.render is None:  # feature off: the worker runs always-on
+        return
+    now = _clock()
+    if state.last_wake is None or now - state.last_wake >= WAKE_INTERVAL_S:
+        state.last_wake = now
+        state.wake_task = asyncio.ensure_future(_resume_quietly(state))
+    await _maybe_suspend_worker(state)
 
 
 async def recover_unprocessed(state: AppState) -> int:
@@ -766,6 +801,9 @@ def _lifespan(injected: AppState | None, _config: Config | None = None):
             if state.relay_task:
                 state.relay_task.cancel()
                 await asyncio.gather(state.relay_task, return_exceptions=True)
+            if state.wake_task:
+                state.wake_task.cancel()
+                await asyncio.gather(state.wake_task, return_exceptions=True)
             _cancel_linger(state)
             await _settle_push_tasks(state, cancel=True)
             store.close()
@@ -1125,6 +1163,13 @@ def create_app(injected: AppState | None = None) -> FastAPI:
             await websocket.send_json(_frame(seq, m, meta))
         _diag.info("holddiag ws open thread=%s since=%d replayed=%d sockets=%d",
                    thread_id, since, len(rows), len(state.sockets.get(thread_id, set())))
+        # Every open of the chat makes this socket, so waking here costs no extra
+        # request; Render's health check never comes here and wakes nothing. A
+        # refused token has already returned above, so it wakes nothing either.
+        try:
+            await _wake_worker(state)
+        except Exception as exc:  # a failed wake must never close the chat
+            logger.warning("wake on socket open failed: %s", exc)
         try:
             while True:
                 # the only frames the client sends up this socket, and both are
