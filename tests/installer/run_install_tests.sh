@@ -35,7 +35,10 @@ set -u
 VERIFY="$(cd "$(dirname "$0")" && pwd)"
 SRC="$(cd "$VERIFY/../.." && pwd)"
 DEPS="${PARATROOPER_INSTALL_TEST_DEPS:?point to an existing offline dependency directory}"
-INSTALL="$SRC/install.sh"
+# The tree whose install.sh a run executes. The shared source by default; the
+# config and git scenarios at the end run copies of it, so the shared one is
+# never touched by them.
+INSTALL_DIR="$SRC"
 
 if [ ! -d "$DEPS" ]; then
 	echo "MISSING $DEPS (offline dependencies). Cannot run the e2e tests." >&2
@@ -146,6 +149,14 @@ chmod +x "$RENDER_RELEASE_BIN/uname" "$RENDER_RELEASE_BIN/curl"
 
 FAILURES=0
 
+# make_source <dest> - a scratch copy of the pieces install.sh reads (itself, the
+# blueprint, pyproject.toml and the source), with no config of its own.
+make_source() {
+	mkdir -p "$1"
+	cp "$SRC/install.sh" "$SRC/render.yaml" "$SRC/pyproject.toml" "$1/"
+	(cd "$SRC" && tar -cf - --exclude '__pycache__' src) | (cd "$1" && tar -xf -)
+}
+
 # run <reuse:0|1> <name> <input> [ENV=VAL ...]
 run() {
 	local reuse="$1" input="$3"; shift 3
@@ -184,7 +195,7 @@ run() {
 			printf 'version: 1\nworkspace: %s\nworkspace_name: Saved Workspace\napi:\n  key: mock-cli-token\n' \
 				"$MOCK_INITIAL_WORKSPACE" > "$HOME/.render/cli.yaml"
 		fi
-		printf '%s\n' "$input" | bash ${MOCK_BASH_FLAGS:-} "$INSTALL"
+		printf '%s\n' "$input" | bash ${MOCK_BASH_FLAGS:-} "$INSTALL_DIR/install.sh"
 	) >"$OUT" 2>&1
 	CODE=$?
     assert_absent "$OUT" "$APP_PASSWORD" "non_disclosure" "app password in output"
@@ -240,6 +251,21 @@ try:
 except Exception:
     print(0); raise SystemExit
 print(len(data.get(sys.argv[2], {})))
+PY
+}
+# The last create request's field for one service (branch, repo, ...).
+post_field() {  # post_field <state> <service-name> <field>
+	python3 - "$1/api_calls.jsonl" "$2" "$3" <<'PY'
+import json, os, sys
+path, name, field = sys.argv[1], sys.argv[2], sys.argv[3]
+value = ""
+if os.path.exists(path):
+    for line in open(path):
+        call = json.loads(line)
+        body = call.get("body") or {}
+        if call["method"] == "POST" and call["path"] == "/services" and body.get("name") == name:
+            value = body.get(field, "")
+print(value)
 PY
 }
 writes_in_calls() {
@@ -952,6 +978,112 @@ assert_absent "$OUT" "App password (input hidden):" $NAME "unneeded password pro
 run 1 eof_existing "yyn"; NAME=eof_existing; FB=$FAILURES
 [ "$CODE" != 0 ] || fail $NAME "expected cancellation"
 [ "$(writes_in_calls "$STATE")" = 0 ] || fail $NAME "write after EOF"
+[ "$FAILURES" = "$FB" ] && pass $NAME
+
+# --- the config is the owner's and is never overwritten ---------------------
+# Each of these runs a scratch copy of the source with a venv of its own, so the
+# shared source and the shared venv above are untouched.
+DEFAULT_CONFIG='# Paratrooper deployment configuration - written by install.sh.
+# Plain profile: a phone chat with photos, web search and page reading. No site,
+# no repository, no GitHub. Edit it and re-deliver with:
+#   python -m paratrooper.deploy push config/paratrooper.toml
+schema = 1
+model = "claude-sonnet-5"
+notifications.reply = "Paratrooper replied."
+notifications.error = "Paratrooper hit a problem."
+uploads.ttl_hours = 1
+profile = "plain"'
+CFG_SRC="$(mktemp -d -t ptp-cfg-source.XXXXXX)"; make_source "$CFG_SRC"
+CFG_VENV="$(mktemp -d -t ptp-cfg-venv.XXXXXX)"
+
+# Missing: written with the plain profile's defaults, once.
+rm -f "$CFG_SRC/config/paratrooper.toml"
+INSTALL_DIR="$CFG_SRC" run 0 config_missing "$NEW_INPUT" PARATROOPER_INSTALL_VENV="$CFG_VENV"; NAME=config_missing; FB=$FAILURES
+[ "$CODE" = 0 ] || fail $NAME "exit $CODE (expected 0)"
+assert_contains "$OUT" "Wrote config/paratrooper.toml with the plain profile's defaults." $NAME "said it wrote the config"
+assert_absent "$OUT" "Using your config/paratrooper.toml" $NAME "claimed to keep a config that was not there"
+[ "$(cat "$CFG_SRC/config/paratrooper.toml")" = "$DEFAULT_CONFIG" ] || fail $NAME "not the plain profile's defaults"
+assert_layout "$OUT" $NAME
+[ "$FAILURES" = "$FB" ] && pass $NAME
+
+# Present and valid: kept byte for byte, and said so with what it runs.
+printf '%s\n# my own edit, kept as it is\n' "$DEFAULT_CONFIG" | sed 's/^model = .*/model = "claude-opus-5-5"/' > "$CFG_SRC/config/paratrooper.toml"
+cp "$CFG_SRC/config/paratrooper.toml" "$CFG_SRC/kept.copy"
+INSTALL_DIR="$CFG_SRC" run 0 config_kept "$NEW_INPUT" PARATROOPER_INSTALL_VENV="$CFG_VENV"; NAME=config_kept; FB=$FAILURES
+[ "$CODE" = 0 ] || fail $NAME "exit $CODE (expected 0)"
+cmp -s "$CFG_SRC/config/paratrooper.toml" "$CFG_SRC/kept.copy" || fail $NAME "config changed on disk"
+assert_contains "$OUT" "Using your config/paratrooper.toml as it is (model claude-opus-5-5" $NAME "kept the config"
+assert_absent "$OUT" "Wrote config/paratrooper.toml" $NAME "claimed to write it"
+assert_layout "$OUT" $NAME
+[ "$FAILURES" = "$FB" ] && pass $NAME
+
+# Present and invalid: stops after step 0, before any sign in, token or Render
+# call, with the validator's own line, and the file is left untouched.
+printf '%s\n' "$DEFAULT_CONFIG" | sed 's/^schema = 1/schema = 1\neffort = "loud"/' > "$CFG_SRC/config/paratrooper.toml"
+cp "$CFG_SRC/config/paratrooper.toml" "$CFG_SRC/invalid.copy"
+INSTALL_DIR="$CFG_SRC" run 0 config_invalid "y" PARATROOPER_INSTALL_VENV="$CFG_VENV"; NAME=config_invalid; FB=$FAILURES
+[ "$CODE" != 0 ] || fail $NAME "expected non-zero exit"
+assert_contains "$OUT" "config/paratrooper.toml does not pass the check, so nothing was set up:" $NAME "said why"
+assert_contains "$OUT" "error:" $NAME "showed the validator's line"
+assert_contains "$OUT" "'effort' must be one of" $NAME "named the bad key"
+cmp -s "$CFG_SRC/config/paratrooper.toml" "$CFG_SRC/invalid.copy" || fail $NAME "touched the invalid config"
+[ ! -e "$STATE/render.calls" ] || fail $NAME "signed in to Render"
+[ "$(claude_calls "$STATE")" = 0 ] || fail $NAME "minted a Claude token"
+[ ! -e "$STATE/api_calls.jsonl" ] || fail $NAME "called the Render API"
+[ "$FAILURES" = "$FB" ] && pass $NAME
+
+# --- Render builds the clone's own branch from its origin remote ------------
+# A real local clone with a fake origin URL and a recorded origin/main, never
+# fetched. Git runs with no user or system config, so no signing or hook runs.
+GITSRC="$(mktemp -d -t ptp-gitsrc.XXXXXX)"; make_source "$GITSRC"
+GIT_VENV="$(mktemp -d -t ptp-git-venv.XXXXXX)"
+ORIGIN_URL="https://github.com/example/paratrooper-from-origin.git"
+git_fixture() {
+	GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$GITSRC" \
+		-c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false \
+		-c core.hooksPath=/dev/null "$@" >/dev/null 2>&1
+}
+git_fixture init -q && git_fixture checkout -q -b main && git_fixture add -A &&
+	git_fixture commit -q -m first && git_fixture remote add origin "$ORIGIN_URL" &&
+	git_fixture update-ref refs/remotes/origin/main HEAD ||
+	fail git_fixture "could not build the local clone"
+
+INSTALL_DIR="$GITSRC" run 0 git_on_main "$NEW_INPUT" PARATROOPER_INSTALL_REPO_URL= PARATROOPER_INSTALL_BRANCH= PARATROOPER_INSTALL_VENV="$GIT_VENV"; NAME=git_on_main; FB=$FAILURES
+[ "$CODE" = 0 ] || fail $NAME "exit $CODE (expected 0)"
+assert_absent "$OUT" "Deploy main from GitHub anyway?" $NAME "asked although main has the commit"
+[ "$(post_field "$STATE" paratrooper-web repo)" = "$ORIGIN_URL" ] || fail $NAME "web not built from the origin remote"
+[ "$(post_field "$STATE" paratrooper-worker repo)" = "$ORIGIN_URL" ] || fail $NAME "worker not built from the origin remote"
+[ "$(post_field "$STATE" paratrooper-web branch)" = main ] || fail $NAME "web not built from main"
+[ "$FAILURES" = "$FB" ] && pass $NAME
+
+# This copy moves past origin/main: Render would build something else, so ask.
+printf 'a local change\n' > "$GITSRC/LOCAL_NOTE.txt"
+git_fixture add LOCAL_NOTE.txt && git_fixture commit -q -m second || fail git_fixture "could not commit"
+INSTALL_DIR="$GITSRC" run 0 git_ahead_stop "yn" PARATROOPER_INSTALL_REPO_URL= PARATROOPER_INSTALL_BRANCH= PARATROOPER_INSTALL_VENV="$GIT_VENV"; NAME=git_ahead_stop; FB=$FAILURES
+[ "$CODE" = 0 ] || fail $NAME "exit $CODE (expected 0 on a deliberate stop)"
+assert_contains "$OUT" "Render builds Paratrooper from main on GitHub, and main there does not" $NAME "explained the gap"
+assert_contains "$OUT" "Deploy main from GitHub anyway? (y / n)" $NAME "asked"
+assert_contains "$OUT" "Nothing was set up." $NAME "stopped cleanly"
+[ ! -e "$STATE/render.calls" ] || fail $NAME "signed in to Render"
+[ ! -e "$STATE/api_calls.jsonl" ] || fail $NAME "called the Render API"
+[ "$FAILURES" = "$FB" ] && pass $NAME
+
+INSTALL_DIR="$GITSRC" run 0 git_ahead_continue "yyyn$APP_PASSWORD
+$APP_PASSWORD" PARATROOPER_INSTALL_REPO_URL= PARATROOPER_INSTALL_BRANCH= PARATROOPER_INSTALL_VENV="$GIT_VENV"; NAME=git_ahead_continue; FB=$FAILURES
+[ "$CODE" = 0 ] || fail $NAME "exit $CODE (expected 0)"
+assert_contains "$OUT" "Deploy main from GitHub anyway? (y / n)" $NAME "asked"
+assert_contains "$OUT" "Paratrooper is ready!" $NAME "went on after a yes"
+[ "$(post_field "$STATE" paratrooper-worker branch)" = main ] || fail $NAME "worker not built from main"
+[ "$FAILURES" = "$FB" ] && pass $NAME
+
+# --- an environment built from another clone is rebuilt ---------------------
+# GIT_VENV runs the git clone's code. Used from the shared source, it must not be
+# reused as is: that would run another copy's provisioner.
+run 0 venv_other_clone "$NEW_INPUT" PARATROOPER_INSTALL_VENV="$GIT_VENV"; NAME=venv_other_clone; FB=$FAILURES
+[ "$CODE" = 0 ] || fail $NAME "exit $CODE (expected 0)"
+assert_contains "$OUT" "uv found." $NAME "rebuilt the environment"
+grep -Fqx "$INSTALL_DIR/src" "$GIT_VENV"/lib/python*/site-packages/paratrooper_install.pth ||
+	fail $NAME "the rebuilt environment does not point at this copy"
 [ "$FAILURES" = "$FB" ] && pass $NAME
 
 echo

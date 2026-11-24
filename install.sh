@@ -5,9 +5,14 @@
 #   ./install.sh
 #
 # What it does, in order:
+#   Start-up: reads where Render builds from (this clone's origin remote and
+#      current branch), and asks before going on when this copy's commit is not
+#      on that branch on GitHub yet.
 #   0. Python: builds an isolated local environment with uv, holding the project
 #      and its dependencies, so a fresh clone works and nothing lands in your
-#      global Python (built once, reused after).
+#      global Python (built once, reused after, and rebuilt when it was built
+#      from another copy of the project). Then a quiet check: an existing
+#      config/paratrooper.toml must pass `paratrooper.deploy check`.
 #   1. Render: makes sure the Render CLI is present, offering to install it into a
 #      per-user cache if it is missing, then signs you in (opens the browser; the
 #      CLI saves the session).
@@ -22,9 +27,11 @@
 #   4. App password: checks for an existing app, then either confirms keeping its
 #      password or asks for a new password twice with hidden input.
 #   Then, with no more questions, two headed sections that ask nothing:
-#   Preparing your deployment: writes a plain deployment config, generates the
-#      browser-notification (VAPID) keys, and validates the config and the
-#      blueprint before touching Render; a failed gate stops here.
+#   Preparing your deployment: keeps an existing config/paratrooper.toml exactly
+#      as it is, or writes the plain profile's defaults when it is missing (and
+#      never overwrites it), generates the browser-notification (VAPID) keys, and
+#      validates the config and the blueprint before touching Render; a failed
+#      gate stops here.
 #   Provisioning on Render: creates the Key Value store, the worker and the web
 #      service from render.yaml, wiring their links, secrets and notification
 #      keys, and waits for the app to answer.
@@ -751,10 +758,19 @@ wait_for_health() {
 	return 1
 }
 
-# venv_ready - is the isolated interpreter present and able to import the tools?
-# Used to reuse an environment a previous run built, so a re-run is fast.
+# venv_ready - is the isolated interpreter present, able to import the tools, and
+# importing them from THIS clone? Used to reuse an environment a previous run
+# built, so a re-run is fast. An environment built from another clone (a second
+# checkout of Paratrooper, say) would run that clone's provisioner, so it is
+# rebuilt.
 venv_ready() {
-	[ -x "$PY" ] && "$PY" -c 'import paratrooper.provision, httpx, yaml' >/dev/null 2>&1
+	[ -x "$PY" ] && "$PY" - "$REPO/src" >/dev/null 2>&1 <<'PY'
+import os, sys
+import httpx, yaml  # noqa: F401
+import paratrooper.provision
+here = os.path.realpath(sys.argv[1]) + os.sep
+raise SystemExit(0 if os.path.realpath(paratrooper.provision.__file__).startswith(here) else 1)
+PY
 }
 
 # build_venv - create the isolated environment with uv and put the project and
@@ -1024,6 +1040,33 @@ select_render_workspace() {
 	read_render_workspace saved
 }
 
+# branch_has_this_commit - does Render's branch on GitHub (as this clone last
+# heard from it) already hold the commit this folder is at? Render builds that
+# branch, not this folder, so a commit that is not there yet would not be what
+# gets deployed. Read-only and offline: it never fetches. Returns 0 when the
+# commit is there or when it cannot be told (no Git, not a clone, or no record
+# of the remote branch), and 1 only when the commit is known to be missing.
+branch_has_this_commit() {
+	local ref="refs/remotes/origin/$REPO_BRANCH"
+	command -v git >/dev/null 2>&1 || return 0
+	git -C "$REPO" rev-parse --verify -q "HEAD^{commit}" >/dev/null 2>&1 || return 0
+	git -C "$REPO" rev-parse --verify -q "$ref^{commit}" >/dev/null 2>&1 || return 0
+	git -C "$REPO" merge-base --is-ancestor HEAD "$ref" >/dev/null 2>&1
+}
+
+# config_summary - the model and effort a config runs, for the line that says
+# it is being used as it is, so a stale or unexpected file is noticed.
+config_summary() {
+	"$PY" - "$CONFIG_FILE" 2>/dev/null <<'PY' || true
+import sys, tomllib
+with open(sys.argv[1], "rb") as handle:
+    config = tomllib.load(handle)
+model = config.get("model") or "the default model"
+effort = config.get("effort") or "default"
+print(f"model {model}, effort {effort}")
+PY
+}
+
 # --- start-up --------------------------------------------------------------
 
 if [ ! -f "$BLUEPRINT" ] || [ ! -f "$REPO/pyproject.toml" ]; then
@@ -1069,6 +1112,18 @@ if [ -z "$REPO_URL" ]; then
 	exit 1
 fi
 
+# Render builds REPO_BRANCH on GitHub. When this folder's commit is known not to
+# be there, what Render deploys is not what is here, so ask first.
+if ! branch_has_this_commit; then
+	printf '\n⚠ Render builds Paratrooper from %s on GitHub, and %s there does not\n' "$REPO_BRANCH" "$REPO_BRANCH"
+	printf "have this copy's commit yet (as of this clone's last fetch).\n"
+	printf 'Bring %s up to date and push it, or run git fetch if you already did.\n\n' "$REPO_BRANCH"
+	if ! prompt_keypress "yn" "Deploy $REPO_BRANCH from GitHub anyway? (y / n) " || [ "$REPLY" != "y" ]; then
+		printf 'No problem. Nothing was set up. Run ./install.sh again when %s is ready.\n' "$REPO_BRANCH"
+		exit 0
+	fi
+fi
+
 # --- 0. Python -------------------------------------------------------------
 
 SPIN_FRAMES=("${SPIN_HEAVY[@]}")
@@ -1101,6 +1156,22 @@ if ! "$PY" -c 'import paratrooper.provision, paratrooper.deploy, httpx, yaml' >>
 	err "⚠ The Python tools did not install properly."
 	err "  Delete $VENVDIR and re-run, or see $LOG for details."
 	exit 1
+fi
+
+# A quiet check, before any sign in or token: it prints only on a problem. An
+# existing config is the owner's own, edited by hand, so a mistake in it is
+# reported now rather than after every question has been answered. A missing
+# one is written later with the plain profile's defaults, which always pass.
+if [ -e "$CONFIG_FILE" ] || [ -L "$CONFIG_FILE" ]; then
+	config_check="$("$PY" -m paratrooper.deploy check "$CONFIG_FILE" 2>&1)" || {
+		printf '%s\n' "$config_check" >>"$LOG"
+		err ""
+		err "⚠ config/paratrooper.toml does not pass the check, so nothing was set up:"
+		printf '%s\n' "$config_check" | grep -F 'error:' >&2 || true
+		err "Fix it, then run ./install.sh again."
+		exit 1
+	}
+	printf '%s\n' "$config_check" >>"$LOG"
 fi
 
 # --- 1. Render -------------------------------------------------------------
@@ -1360,14 +1431,20 @@ esac
 
 SPIN_FRAMES=("${SPIN_HEAVY[@]}")
 section "Preparing your deployment"
-printf 'Writing your configuration, then validating both the config\n'
+printf 'Checking your configuration, then validating both the config\n'
 printf 'and the blueprint before anything is sent to Render.\n\n'
 
-# The configuration: the plain profile. It is a chat with photos, web search and
-# page reading, and it needs no site, no repository and no GitHub. Every value
-# here is a project default, so nothing personal is written to disk.
-mkdir -p "$(dirname "$CONFIG_FILE")"
-cat > "$CONFIG_FILE" <<'EOF'
+# The configuration file is the owner's: an existing config/paratrooper.toml is
+# used exactly as it is and never overwritten. Only a missing one is written,
+# as the plain profile. It is a chat with photos, web search and page reading,
+# and it needs no site, no repository and no GitHub. Every value here is a
+# project default, so nothing personal is written to disk. The write is
+# no-clobber, so a file that appeared since the check above is left alone too.
+if [ -e "$CONFIG_FILE" ] || [ -L "$CONFIG_FILE" ]; then
+	printf '%s✓%s Using your config/paratrooper.toml as it is (%s).\n' "$GREEN" "$RESET" "$(config_summary)"
+else
+	mkdir -p "$(dirname "$CONFIG_FILE")"
+	if ! (set -C; cat > "$CONFIG_FILE") 2>>"$LOG" <<'EOF'
 # Paratrooper deployment configuration - written by install.sh.
 # Plain profile: a phone chat with photos, web search and page reading. No site,
 # no repository, no GitHub. Edit it and re-deliver with:
@@ -1379,6 +1456,13 @@ notifications.error = "Paratrooper hit a problem."
 uploads.ttl_hours = 1
 profile = "plain"
 EOF
+	then
+		err ""
+		err "⚠ Could not create config/paratrooper.toml. Nothing was set up."
+		exit 1
+	fi
+	printf '%s✓%s Wrote config/paratrooper.toml with the plain profile'"'"'s defaults.\n' "$GREEN" "$RESET"
+fi
 
 # Pre-provision gate 1: the config passes the very validator the services boot
 # with, so "it validated" means "it would boot". No network, no secret.

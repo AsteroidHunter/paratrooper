@@ -91,6 +91,19 @@ socket-blocking Python wrapper and /usr/bin:/bin, and disable user site imports
 and bytecode. The delivery REPORT.txt records the exact runner and paths used for
 this change.
 
+The config and git scenarios at the end of run_install_tests.sh run scratch copies
+of the source, each with a venv of its own, so the shared source is untouched.
+config_missing writes the plain profile's defaults when there is no
+config/paratrooper.toml; config_kept leaves a valid custom file byte for byte
+as it was and says what model it runs; config_invalid stops after step 0 with
+the validator's own line, before any sign in, and leaves the file alone.
+git_on_main builds both services from the clone's own origin remote and current
+branch; git_ahead_stop and git_ahead_continue cover a local commit that
+origin/<branch> does not hold yet (a stop at the question, and a yes that goes
+on). The clone is a real local one with a fake origin URL and a recorded remote
+branch, never fetched. venv_other_clone uses an environment built from another
+copy and checks it is rebuilt to point at this one.
+
 Password behavior: new installs ask for at least 11 printable ASCII characters,
 including a letter, a number and a symbol, with matching confirmation. Internal
 spaces are allowed but do not count as the symbol; edge spaces are rejected.
