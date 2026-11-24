@@ -41,10 +41,9 @@ let profileBlock = "";
 let renderBlock = "";
 let healthBlock = "";
 let bootBlock = "";
-let promptsBlock = "";
 
-// `let profile` and `const PROMPTS` are lexical bindings, so they are invisible
-// from outside the script even though the functions beside them are not. The
+// `let profile` is a lexical binding, so it is invisible
+// from outside the script even though the functions beside it are not. The
 // probe is appended INSIDE the same script and reads the real bindings through a
 // getter, so the tests observe the app's own state rather than a copy of it.
 const PROBE = `
@@ -77,9 +76,6 @@ beforeAll(async () => {
     sourceBetween("async function bootFromCache(", "if (token) {"),
     "boot.ts",
   );
-  promptsBlock =
-    (await ts(sourceBetween("const PROMPTS = [", "const TOKEN_KEY"), "prompts.ts")) +
-    "\nglobalThis.__prompts = PROMPTS;\n";
 });
 
 // --- the fake DOM the renderers draw into ------------------------------------
@@ -299,26 +295,7 @@ const pr = (seq: number): Frame => ({
   payload: { branch: "paratrooper/x", url: "https://github.com/o/r/pull/3" },
 });
 
-describe("the compose placeholders", () => {
-  it("are the nine generic lines, with the one naming the board gone", () => {
-    const context: Record<string, unknown> = {};
-    runInNewContext(promptsBlock, context);
-    const prompts = context.__prompts as string[];
-    expect(prompts).toEqual([
-      "Dispatch for HQ?",
-      "Wire your orders …",
-      "Carrier pigeon inbound …",
-      "Balloon's up …",
-      "Over the top …",
-      "Sortie at dawn …",
-      "From the trenches …",
-      "Drop from the biplane …",
-      "Signal the aerodrome …",
-    ]);
-    expect(prompts).toHaveLength(9);
-    for (const line of prompts) expect(line.toLowerCase()).not.toContain("board");
-  });
-});
+// the compose placeholders moved to composehint.ts (composehint.test.ts)
 
 describe("a cold open with nothing remembered", () => {
   it("paints the chat and withholds the board artifacts until health answers", async () => {

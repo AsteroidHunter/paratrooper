@@ -576,12 +576,11 @@ function millis(name: string): number {
 const TRANSITION_MS = millis("ALERT_TRANSITION_MS");
 const DELAY_MS = millis("PUSH_DIALOG_DELAY_MS");
 
-// The three boxes, word for word. The arrows are the ASCII pair, not an en
-// dash and not "→": this is a path the user has to follow through Settings by
-// hand, so it is spelled the way the labels there are read out.
+// The three boxes, word for word. The arrows are real arrows ("→"), as the
+// owner asked, and the path ends on the app's home-screen name, Paratrooper.
 const ENABLE_COPY = "Enable notifications from your Paratrooper?";
 const DENIED_COPY =
-  "Notifications could not be turned on. Re-enable them by going to Settings -> Notifications -> Paratrooper.";
+  "Notifications could not be turned on. Re-enable them by going to Settings → Notifications → Paratrooper.";
 const RETRY_COPY = "Notifications couldn’t be enabled.";
 
 describe("centered notification popup wiring", () => {
@@ -636,6 +635,7 @@ describe("centered notification popup wiring", () => {
     );
     const retry = renderState.slice(renderState.indexOf("// Permission was granted"));
     expect(renderState).toContain(DENIED_COPY);
+    expect(renderState).not.toContain("->"); // real arrows, never the ASCII pair
     expect(renderState).toContain(RETRY_COPY);
     expect(renderState).toContain("notNow.hidden = false");
     expect(denied).not.toContain("action.hidden = false"); // one pill, and it is Ok

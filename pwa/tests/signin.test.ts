@@ -226,8 +226,9 @@ describe("the sign-in card's copy and its token box", () => {
     expect(input).toContain('type="password"'); // what is typed stays hidden
     expect(input).not.toContain("placeholder"); // and no grey hint sits in it
     expect(input).toContain('autocomplete="off"');
-    // the app's only placeholder is the composer's dispatch prompt
-    expect(main.match(/placeholder=/g)).toHaveLength(1);
+    // the composer's grey hint is set as a property in renderChat
+    // (composehint.test.ts), so no markup in the app carries a placeholder
+    expect(main.match(/placeholder=/g)).toBeNull();
   });
 
   it("the box is marked as one the app focuses itself, the same as the chat's", () => {

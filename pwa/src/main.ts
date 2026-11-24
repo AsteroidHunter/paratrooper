@@ -9,6 +9,7 @@ import { createBootGate } from "./bootgate";
 import { bubbleLineWidths, fitBubbles, fitScale } from "./bubblefit";
 import type { FitBubble } from "./bubblefit";
 import { caretCountsAsComposing } from "./caret";
+import { COMPOSE_HINT_KEY, pickComposeHint } from "./composehint";
 import { moveTypingAfter, placeTyping } from "./dots";
 import { createDownButton, createGlide } from "./downbtn";
 import type { Glide } from "./downbtn";
@@ -201,23 +202,6 @@ declare const __BUILT_AT__: string;
 declare const __SERVER_VERSION__: string; // server commit this bundle was built against
 
 const APP_VERSION = "0.3.170"; // The top row sits centred under the iOS 27 status bar line, and the compose row sits lower with its ends following the screen corners
-
-// compose placeholder: one of these, picked at random each time the chat
-// renders — app-voice dispatch prompts, ellipses spaced per Akash's spec.
-// Nine, not ten: the one that named the board went with the split, because one
-// code base now serves a deployment that has no board to send a telegram to.
-// The other nine are word for word what they were.
-const PROMPTS = [
-  "Dispatch for HQ?",
-  "Wire your orders …",
-  "Carrier pigeon inbound …",
-  "Balloon's up …",
-  "Over the top …",
-  "Sortie at dawn …",
-  "From the trenches …",
-  "Drop from the biplane …",
-  "Signal the aerodrome …",
-];
 
 const TOKEN_KEY = "paratrooper_token";
 const THREAD_ID = "default"; // single user, single thread in v1
@@ -1286,9 +1270,8 @@ function renderChat(): void {
             class="filepick" tabindex="-1" aria-hidden="true" />
           <div class="field">
             <div class="cap" aria-hidden="true"></div>
-            <textarea id="text" rows="1" data-owned-focus
-              placeholder="${PROMPTS[Math.floor(Math.random() * PROMPTS.length)]}"></textarea>
-            <button type="submit" id="sendbtn" class="send">↑</button>
+            <textarea id="text" rows="1" data-owned-focus></textarea>
+            <button type="submit" id="sendbtn" class="send" aria-label="Send">↑</button>
           </div>
           <button type="button" id="jump" class="jump" title="Jump to latest"><span
             class="jump-glyph">↓</span></button>
@@ -1382,6 +1365,12 @@ function renderChat(): void {
   // on every send); the shield mirrors the ＋'s, and shell.ts owns the rule
   bindSendShield(document.getElementById("sendbtn")!);
   const textEl = document.getElementById("text") as HTMLTextAreaElement;
+  // the grey hint: one of composehint.ts's lines, never the one this device
+  // showed last time. Set as a property (not markup) so the draw can see the
+  // remembered one, and remembered again here for the next open.
+  const hint = pickComposeHint(localStorage.getItem(COMPOSE_HINT_KEY));
+  localStorage.setItem(COMPOSE_HINT_KEY, hint);
+  textEl.placeholder = hint;
   // the swipe down the bar that puts the keyboard away (Messages' gesture;
   // shell.ts owns the rule, the thresholds and the long-draft refusal). On the
   // FORM, so the whole bar carries it, and here rather than at module level
@@ -7625,7 +7614,7 @@ function renderPushState(state: PushState): void {
     // Settings and only the user can reach it — so it names the path there and
     // offers the one thing left to say back.
     copy.textContent =
-      "Notifications could not be turned on. Re-enable them by going to Settings -> Notifications -> Paratrooper.";
+      "Notifications could not be turned on. Re-enable them by going to Settings → Notifications → Paratrooper.";
     notNow.textContent = "Ok";
     showAlert(dialog);
     return;
