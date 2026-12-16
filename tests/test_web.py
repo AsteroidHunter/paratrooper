@@ -4,6 +4,7 @@ publish parsing, and the FastAPI routes (with injected state, no Redis)."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import threading
 
@@ -2472,6 +2473,93 @@ def test_send_acks_with_the_history_frame(client):
     assert text["role"] == "user" and text["payload"] == "words only" and text["ts"]
 
 
+def _named_socket(state, thread_id, name):
+    """A connected stand-in that told the server which screen it is."""
+    ws = _PresenceSocket()
+    state.sockets.setdefault(thread_id, set()).add(ws)
+    if name is not None:
+        state.clients[ws] = name
+    return ws
+
+
+def test_a_send_reaches_every_other_screen_and_not_its_own(client):
+    """Two screens, one conversation: the message goes to the other screen as the
+    very frame the sender's answer carries, and never to the sender's own socket,
+    whose answer already is that frame (a copy arriving first would race its
+    optimistic bubble)."""
+    auth = {"Authorization": "Bearer tok"}
+    state = client.app.state.app_state
+    mac = _named_socket(state, "two", "M")
+    phone = _named_socket(state, "two", "P")
+    ack = client.post(
+        "/api/send", headers=auth,
+        json={"thread_id": "two", "text": "from the mac", "client_id": "M"},
+    ).json()
+    frame = {k: v for k, v in ack.items() if k != "status"}
+    assert phone.sent == [frame]
+    assert mac.sent == []
+
+
+def test_a_send_from_a_page_that_never_named_itself_reaches_the_screens_that_did(client):
+    """A page cached from before this change sends no id. Its message still
+    reaches every screen that named itself, and a socket that never named
+    itself gets nothing new, so an old page behaves exactly as it did."""
+    auth = {"Authorization": "Bearer tok"}
+    state = client.app.state.app_state
+    named = _named_socket(state, "two", "P")
+    unnamed = _named_socket(state, "two", None)
+    ack = client.post(
+        "/api/send", headers=auth, json={"thread_id": "two", "text": "from an old page"},
+    ).json()
+    assert named.sent == [{k: v for k, v in ack.items() if k != "status"}]
+    assert unnamed.sent == []
+
+
+def test_the_echo_comes_before_the_job_marker(client):
+    """Every screen sees the message, then its job marker. The echo is sent
+    before the message is handed to the coordinator, so by the time the
+    coordinator runs the frame is already on the other screen."""
+    auth = {"Authorization": "Bearer tok"}
+    state = client.app.state.app_state
+    phone = _named_socket(state, "two", "P")
+    seen_when_handled = []
+
+    async def handle_message(thread_id, text, attachments):
+        seen_when_handled.append(list(phone.sent))
+        return "buffered"
+
+    state.coordinator.handle_message = handle_message
+    client.post(
+        "/api/send", headers=auth,
+        json={"thread_id": "two", "text": "first", "client_id": "M"},
+    )
+    [at_handling] = seen_when_handled
+    assert [f["payload"] for f in at_handling] == ["first"]
+
+
+def test_a_socket_names_itself_only_with_a_short_plain_id(client):
+    """The id is a label, not a credential: one to 64 letters, digits and
+    dashes. Anything else, or none, leaves the socket unnamed."""
+    state = client.app.state.app_state
+    queries = ["client=abc-123", "client=", f"client={'a' * 64}", f"client={'a' * 65}",
+               "client=a%20b", "x=1"]
+    with contextlib.ExitStack() as stack:
+        for query in queries:
+            stack.enter_context(
+                client.websocket_connect(f"/ws?token=tok&thread=d&since=0&{query}")
+            )
+        assert _eventually(lambda: len(state.sockets.get("d", ())) == len(queries))
+        assert sorted(state.clients.values()) == sorted(["abc-123", "a" * 64])
+
+
+def test_the_socket_forgets_its_name_when_it_closes(client):
+    """A name outlives nothing: closing the socket removes it, like presence."""
+    state = client.app.state.app_state
+    with client.websocket_connect("/ws?token=tok&thread=d&since=0&client=abc"):
+        assert _eventually(lambda: len(state.clients) == 1)
+    assert _eventually(lambda: not state.clients)
+
+
 def test_thumb_route_serves_persisted_previews(client):
     auth = {"Authorization": "Bearer tok"}
     up = client.post(
@@ -4153,3 +4241,4 @@ def test_history_pages_are_cut_by_number_and_sorted_by_compose_time(tmp_path):
     assert [m.payload for _, m in store.messages_page("d")] == ["one", "retry", "two"]
     # the cursor still walks by number: everything written before the retry
     assert [m.payload for _, m in store.messages_page("d", before_seq=retried)] == ["one", "two"]
+

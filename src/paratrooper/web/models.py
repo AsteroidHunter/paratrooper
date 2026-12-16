@@ -112,13 +112,19 @@ class SendRequest(BaseModel):
     that time on both sides, so a message whose send failed keeps its slot and
     later messages land below it, and a Try Again — which repeats this request
     with the same ``sent_at`` — resends in place instead of jumping to the end.
-    Optional: a client too old to send one gets the server clock, as before."""
+    Optional: a client too old to send one gets the server clock, as before.
+
+    ``client_id`` is the sending page's own id, so the server can send this
+    message to the other open screens and not back to the one whose answer
+    already carries it. Optional, since a page from before this change sends
+    none."""
 
     thread_id: str
     text: str = ""
     attachments: list[str] = Field(default_factory=list)
     retract_seqs: list[int] = Field(default_factory=list)
     sent_at: str | None = None
+    client_id: str | None = None
 
 
 class PublishRequest(BaseModel):

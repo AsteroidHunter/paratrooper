@@ -203,6 +203,19 @@ def _to_event(thread_id: str, result: ResultMessage) -> ThreadEvent:
     )
 
 
+_CLIENT_NAME = re.compile(r"[A-Za-z0-9-]{1,64}")
+
+
+def _client_name(raw: str | None) -> str | None:
+    """The id a page load gave itself, or None when it sent none or one that is
+    not a short plain label. A label, not a credential: the token already
+    decided who may connect, this only says which screen a socket or a send
+    came from."""
+    if raw is not None and _CLIENT_NAME.fullmatch(raw):
+        return raw
+    return None
+
+
 def _frame(seq: int, event: ThreadEvent, meta: dict[str, ThumbMeta]) -> dict:
     """The one wire shape for keyed events. Events with attachments carry two
     index-aligned lists beside ``attachments``:
@@ -347,6 +360,10 @@ class AppState:
     # membership is stated in exactly one place and the two cannot drift apart.
     # A socket with no row here has never said anything: see _on_screen.
     presence: dict[WebSocket, Presence] = field(default_factory=dict)
+    # the id a page load gave its socket, so a send can reach every other screen
+    # and skip its own; keyed by the socket like ``presence``, and a socket with
+    # no row here never named itself (a page from before this existed)
+    clients: dict[WebSocket, str] = field(default_factory=dict)
     relay_task: asyncio.Task | None = None
     # the wake: when the worker was last resumed (``_clock``), and the resume
     # call running in the background so an open never waits on Render
@@ -601,6 +618,31 @@ async def _send_to_sockets(state: AppState, thread_id: str, data: dict) -> None:
             await ws.send_json(data)
         except Exception:
             state.sockets.get(thread_id, set()).discard(ws)
+
+
+async def _echo_send(
+    state: AppState, thread_id: str, sender: str | None, frame: dict
+) -> int:
+    """Send one stored message to every other screen on the chat. Returns how
+    many it reached.
+
+    The sender is skipped because its own answer already is this frame, and a
+    socket copy arriving first would race the optimistic bubble
+    (pwa/src/main.ts, where the answer and the socket meet). A socket that never
+    named itself gets nothing: a page cached from before this change would see
+    its own message twice. It runs before the message is handled, so every
+    screen sees the message before its job marker."""
+    reached = 0
+    for ws in list(state.sockets.get(thread_id, set())):
+        name = state.clients.get(ws)
+        if name is None or name == sender:
+            continue
+        try:
+            await ws.send_json(frame)
+            reached += 1
+        except Exception:
+            state.sockets.get(thread_id, set()).discard(ws)
+    return reached
 
 
 async def _maybe_push(state: AppState, thread_id: str, kind: str, payload: object = None) -> None:
@@ -962,11 +1004,6 @@ def create_app(injected: AppState | None = None) -> FastAPI:
             attachments=req.attachments, ts=_compose_ts(req.sent_at),
         )
         seq = await asyncio.to_thread(state.store.add_message, msg)
-        status = await state.coordinator.handle_message(req.thread_id, req.text, req.attachments)
-        _diag.info("holddiag send thread=%s seq=%d status=%s", req.thread_id, seq, status)
-        # re-arm if this message left everything drained (a STOP can discard
-        # the only pending batch — the worker must still get to sleep later)
-        await _maybe_suspend_worker(state)
         # The ACK IS the frame: the same wire shape /api/history returns for
         # this seq, built from the event just stored. The client adopts it
         # whole instead of inventing a frame and then fetching the real one
@@ -974,9 +1011,18 @@ def create_app(injected: AppState | None = None) -> FastAPI:
         # every stored row carries the server clock. A text-only send pays
         # nothing extra for it: with no attachment keys the meta lookup skips
         # its query and _frame short-circuits. ``status`` and ``seq`` stay
-        # where they were; the frame carries seq too.
+        # where they were; the frame carries seq too. Built before the message
+        # is handled so the other open screens get it ahead of its job marker.
         meta = await asyncio.to_thread(_page_meta, state.store, [(seq, msg)])
-        return {"status": status, **_frame(seq, msg, meta)}
+        frame = _frame(seq, msg, meta)
+        echoed = await _echo_send(state, req.thread_id, _client_name(req.client_id), frame)
+        status = await state.coordinator.handle_message(req.thread_id, req.text, req.attachments)
+        _diag.info("holddiag send thread=%s seq=%d status=%s echoed=%d",
+                   req.thread_id, seq, status, echoed)
+        # re-arm if this message left everything drained (a STOP can discard
+        # the only pending batch — the worker must still get to sleep later)
+        await _maybe_suspend_worker(state)
+        return {"status": status, **frame}
 
     @app.get("/api/thread/{thread_id}", dependencies=[Depends(require_token)])
     async def thread(thread_id: str, since: int = 0) -> dict:
@@ -1150,6 +1196,8 @@ def create_app(injected: AppState | None = None) -> FastAPI:
         await websocket.accept()
         state = st()
         state.sockets.setdefault(thread_id, set()).add(websocket)
+        if (name := _client_name(websocket.query_params.get("client"))) is not None:
+            state.clients[websocket] = name
         # catch-up: replay everything the client missed
         if since == 0:
             # fresh login: only the recent window — older pages come via
@@ -1184,6 +1232,7 @@ def create_app(injected: AppState | None = None) -> FastAPI:
             pass
         finally:
             state.sockets.get(thread_id, set()).discard(websocket)
+            state.clients.pop(websocket, None)
             # the record dies with the socket: a phone iOS took the connection
             # away from has said nothing, which is not the same as being here
             if state.presence.pop(websocket, None) is not None:
