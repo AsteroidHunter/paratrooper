@@ -130,6 +130,25 @@ export function returnSends(e: {
   return !e.isComposing && e.keyCode !== 229;
 }
 
+/**
+ * Whether this key press is Option+Return, which breaks a line in Messages on
+ * the Mac. WebKit's text box does not insert one by itself for that chord, so
+ * the page does, the same way a plain line break lands.
+ */
+export function optionReturnBreaks(e: {
+  key: string;
+  shiftKey: boolean;
+  altKey: boolean;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  isComposing: boolean;
+  keyCode: number;
+}): boolean {
+  if (e.key !== "Enter" || !e.altKey) return false;
+  if (e.shiftKey || e.metaKey || e.ctrlKey) return false;
+  return !e.isComposing && e.keyCode !== 229;
+}
+
 // The kinds the server accepts as photos: jpeg, png, gif, webp and heif
 // (src/paratrooper/web/uploads.py). A file with no type is judged by its name.
 const PHOTO_NAME = /\.(jpe?g|png|gif|webp|heic|heif)$/i;

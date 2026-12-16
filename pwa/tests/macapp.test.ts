@@ -11,6 +11,7 @@ import {
   keepAliveLive,
   lookingNow,
   macBridge,
+  optionReturnBreaks,
   photosOnly,
   presenceFrame,
   returnSends,
@@ -151,6 +152,16 @@ describe("Return sends", () => {
 
   it("ignores every other key", () => {
     expect(returnSends(key({ key: "a" }))).toBe(false);
+  });
+
+  it("breaks a line only on Option+Return, and not while composing", () => {
+    expect(optionReturnBreaks(key({ altKey: true }))).toBe(true);
+    expect(optionReturnBreaks(key())).toBe(false);
+    expect(optionReturnBreaks(key({ altKey: true, shiftKey: true }))).toBe(false);
+    expect(optionReturnBreaks(key({ altKey: true, metaKey: true }))).toBe(false);
+    expect(optionReturnBreaks(key({ altKey: true, isComposing: true }))).toBe(false);
+    expect(optionReturnBreaks(key({ altKey: true, keyCode: 229 }))).toBe(false);
+    expect(optionReturnBreaks(key({ altKey: true, key: "a" }))).toBe(false);
   });
 });
 

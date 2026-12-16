@@ -13,6 +13,7 @@ import {
   keepAliveLive,
   lookingNow,
   macBridge,
+  optionReturnBreaks,
   photosOnly,
   presenceFrame,
   returnSends,
@@ -1510,6 +1511,14 @@ function renderChat(): void {
   // send() already returns on an empty message.
   if (MAC) {
     textEl.addEventListener("keydown", (e) => {
+      if (optionReturnBreaks(e)) {
+        // WebKit adds no line for Option+Return on its own, so this does, and
+        // tells the box it changed so it grows like any typed line
+        e.preventDefault();
+        textEl.setRangeText("\n", textEl.selectionStart, textEl.selectionEnd, "end");
+        textEl.dispatchEvent(new Event("input", { bubbles: true }));
+        return;
+      }
       if (!returnSends(e)) return;
       e.preventDefault();
       (document.getElementById("compose") as HTMLFormElement).requestSubmit();
