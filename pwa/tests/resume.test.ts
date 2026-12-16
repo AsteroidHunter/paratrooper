@@ -373,7 +373,7 @@ describe("wiring — the keep-alive is one small frame, and only while on screen
     expect(body).toContain(
       "keepAliveAction(\n    keepAliveLive(pageVisible(), MAC !== null),\n    ws ? ws.readyState : null,\n    ws?.bufferedAmount ?? 0,\n  )",
     );
-    expect(body).toContain("ws?.send(presenceFrame(looking(), KEEPALIVE_FRAME))");
+    expect(body).toContain("ws?.send(onTheWire(presenceFrame(looking(), KEEPALIVE_FRAME)))");
   });
 
   it("a stalled or refused send reconnects, and the stall is on the trail", () => {
@@ -442,7 +442,7 @@ describe("wiring — the app says where it is over the socket it already has", (
     const body = fnBody("sendPresence");
     expect(body).toContain("if (!token) return");
     expect(body).toContain("ws.readyState !== SOCKET_OPEN");
-    expect(body).toContain("ws.send(frame)");
+    expect(body).toContain("ws.send(onTheWire(frame))");
     expect(body).toMatch(/try \{[\s\S]*\} catch \{/);
   });
 

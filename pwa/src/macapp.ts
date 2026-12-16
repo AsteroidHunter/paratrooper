@@ -71,6 +71,26 @@ export function keepAliveLive(visible: boolean, mac: boolean): boolean {
  */
 export const KEEP_FRAME = "k";
 
+/**
+ * The Mac app's look: "on screen now" without the wake the phone's ping brings.
+ * Pinned against PRESENCE_LOOK in src/paratrooper/web/app.py.
+ */
+export const LOOK_FRAME = "l";
+
+/**
+ * "The reader has started typing", which wakes the worker the Mac no longer
+ * wakes by looking. Pinned against PRESENCE_TYPING in src/paratrooper/web/app.py.
+ */
+export const TYPING_FRAME = "w";
+
+/** the Mac sends the typing signal at most once in this window (the server's own wake throttle) */
+export const TYPING_WAKE_MS = 60_000;
+
+/** whether typing now should send the signal, given when it last did (null: never) */
+export function typingWakeDue(now: number, lastSentAt: number | null): boolean {
+  return lastSentAt === null || now - lastSentAt >= TYPING_WAKE_MS;
+}
+
 /** the ping while looking, the keep byte otherwise */
 export function presenceFrame<T extends string>(looking: boolean, ping: T): T | typeof KEEP_FRAME {
   return looking ? ping : KEEP_FRAME;

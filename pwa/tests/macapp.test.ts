@@ -6,6 +6,9 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import {
   KEEP_FRAME,
+  LOOK_FRAME,
+  TYPING_FRAME,
+  TYPING_WAKE_MS,
   createMacAlerts,
   filesFromTransfer,
   focusChange,
@@ -17,6 +20,7 @@ import {
   presenceFrame,
   returnSends,
   slept,
+  typingWakeDue,
 } from "../src/macapp";
 
 const bridge = () => ({ version: "1", notify: vi.fn(), setBadge: vi.fn() });
@@ -116,6 +120,14 @@ describe("the keep-alive", () => {
       "utf8",
     );
     expect(app).toContain(`PRESENCE_KEEP = "${KEEP_FRAME}"`);
+    expect(app).toContain(`PRESENCE_LOOK = "${LOOK_FRAME}"`);
+    expect(app).toContain(`PRESENCE_TYPING = "${TYPING_FRAME}"`);
+  });
+
+  it("sends the typing signal once per minute window", () => {
+    expect(typingWakeDue(5000, null)).toBe(true);
+    expect(typingWakeDue(5000 + TYPING_WAKE_MS - 1, 5000)).toBe(false);
+    expect(typingWakeDue(5000 + TYPING_WAKE_MS, 5000)).toBe(true);
   });
 });
 

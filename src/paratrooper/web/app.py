@@ -315,6 +315,14 @@ def _linger_seconds() -> float:
 PRESENCE_PING = "p"  # keep-alive AND "the app is on screen now" (pwa/src/main.ts)
 PRESENCE_AWAY = "a"  # sent once as the page goes hidden, before the keep-alive stops
 PRESENCE_KEEP = "k"  # keeps a socket honest and says nothing about where the reader is
+# The Mac app's look: the same "on screen now" as the ping, said by a page that
+# does not want the worker woken for a glance. The page chooses which of the two
+# it sends; the server only reads what arrived. A phone, and a page cached from
+# before this frame existed, keep sending the ping and keep waking the worker.
+PRESENCE_LOOK = "l"
+# "The reader has started typing": wakes the worker like a look does, throttled
+# by the same once-a-minute rule, and says nothing about presence.
+PRESENCE_TYPING = "w"
 # (the Mac app, pwa/src/macapp.ts)
 
 # How old the last "on screen now" may be and still be believed.
@@ -1256,6 +1264,15 @@ def create_app(injected: AppState | None = None) -> FastAPI:
                             await _wake_worker(state)
                         except Exception as exc:
                             logger.warning("wake on a look failed: %s", exc)
+                elif frame == PRESENCE_LOOK:
+                    # a look that costs nothing: presence and the push rules as
+                    # for the ping, and no wake
+                    _note_presence(state, thread_id, websocket, on_screen=True)
+                elif frame == PRESENCE_TYPING:
+                    try:
+                        await _wake_worker(state)
+                    except Exception as exc:
+                        logger.warning("wake on typing failed: %s", exc)
                 elif frame == PRESENCE_AWAY:
                     _note_presence(state, thread_id, websocket, on_screen=False)
                 # PRESENCE_KEEP only proves the socket is alive: it falls through

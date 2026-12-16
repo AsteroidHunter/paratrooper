@@ -3179,6 +3179,84 @@ def test_coming_back_to_the_chat_wakes_the_worker_again(tmp_path, monkeypatch):
             assert render.resumed == 2
 
 
+def test_a_mac_look_wakes_nothing_and_its_typing_wakes_at_most_once_a_minute(
+    tmp_path, monkeypatch
+):
+    """The Mac page says it is looking with its own frame, which records the
+    presence the push rules read and wakes nothing; starting to type is what
+    wakes the worker, on the same once-a-minute throttle as a look."""
+    import time
+
+    import paratrooper.web.app as app_mod
+    from paratrooper.web.app import PRESENCE_LOOK, PRESENCE_TYPING
+
+    now = [1000.0]
+    monkeypatch.setattr(app_mod, "_clock", lambda: now[0])
+    render, queue = _FakeRender(), _FakeJobQueue(0)
+    with TestClient(_booted_app(tmp_path, monkeypatch, render, queue)) as c:
+        state = c.app.state.app_state
+        with c.websocket_connect(_CHAT_URL) as sock:
+            sock.send_text(PRESENCE_LOOK)
+            assert _eventually(lambda: len(state.presence) == 1)
+            [record] = list(state.presence.values())
+            assert record.away is False  # still a look, for the push rules
+            sock.send_text(PRESENCE_LOOK)
+            time.sleep(0.2)
+            assert render.resumed == 0 and state.wake_task is None
+            sock.send_text(PRESENCE_TYPING)
+            assert _eventually(lambda: render.resumed == 1)
+            now[0] = 1059.0  # inside the minute: nothing more
+            sock.send_text(PRESENCE_TYPING)
+            time.sleep(0.2)
+            assert render.resumed == 1
+            now[0] = 1061.0
+            sock.send_text(PRESENCE_TYPING)
+            assert _eventually(lambda: render.resumed == 2)
+
+
+def test_a_phone_look_still_wakes_and_an_unknown_frame_still_changes_nothing(
+    tmp_path, monkeypatch
+):
+    """The phone, and a page cached from before the Mac frames existed, send
+    the ping and wake the worker exactly as before; a frame this server has
+    never heard of is ignored, which is what an older server does with ours."""
+    import time
+
+    import paratrooper.web.app as app_mod
+    from paratrooper.web.app import PRESENCE_PING
+
+    monkeypatch.setattr(app_mod, "_clock", lambda: 1000.0)
+    render, queue = _FakeRender(), _FakeJobQueue(0)
+    with TestClient(_booted_app(tmp_path, monkeypatch, render, queue)) as c:
+        with c.websocket_connect(_CHAT_URL) as sock:
+            sock.send_text("z")
+            time.sleep(0.2)
+            assert render.resumed == 0
+            sock.send_text(PRESENCE_PING)
+            assert _eventually(lambda: render.resumed == 1)
+
+
+def test_a_job_wakes_the_worker_without_any_typing_signal(tmp_path):
+    """Sending reaches the worker through the job it enqueues, and that resumes
+    the worker on its own, so a Mac that never sent the typing signal (pasted
+    text, a retry from the outbox) still gets its reply."""
+    from paratrooper.web.app import _enqueue_job
+
+    render = _FakeRender()
+    state = AppState(
+        config=example_config(), store=ThreadStore(tmp_path / "t.sqlite"),
+        queue=_FakeJobQueue(0), coordinator=_FakeCoordinator(),
+        inbox=DiskInbox(tmp_path / "ib"), render=render,
+    )
+    state.queue.enqueue = _async_noop
+    _run(_enqueue_job(state, "d", "job-1", "hello", []))
+    assert render.resumed == 1
+
+
+async def _async_noop(*_args):
+    return None
+
+
 def test_the_keep_byte_moves_no_presence(client):
     """The keep byte keeps a socket honest and says nothing about where the
     reader is: alone it records nothing, and after a ping it changes neither the

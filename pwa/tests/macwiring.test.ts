@@ -47,6 +47,23 @@ describe("looking and the keep-alive", () => {
     );
   });
 
+  it("the Mac says its look with the frame that wakes nothing, the phone keeps the ping", () => {
+    expect(fnBody("onTheWire")).toContain("MAC && frame === KEEPALIVE_FRAME ? LOOK_FRAME : frame");
+    expect(fnBody("sendPresence")).toContain("ws.send(onTheWire(frame))");
+    expect(fnBody("keepAliveTick")).toContain(
+      "ws?.send(onTheWire(presenceFrame(looking(), KEEPALIVE_FRAME)))",
+    );
+  });
+
+  it("typing asks for the wake only in the Mac app, off the box's input event", () => {
+    const body = fnBody("macTypingWake");
+    expect(body).toContain("if (!MAC) return;");
+    expect(body).toContain("typingWakeDue(now, lastTypingWakeAt)");
+    expect(body).toContain("sendPresence(TYPING_FRAME)");
+    const at = main.indexOf('textEl.addEventListener("input", () => {');
+    expect(main.slice(at, main.indexOf("\n  });", at))).toContain("macTypingWake();");
+  });
+
   it("the window's focus and blur are listened to only in the Mac app", () => {
     const at = main.indexOf('if (MAC) {\n  // Photos go into the tray');
     expect(at).toBeGreaterThan(-1);

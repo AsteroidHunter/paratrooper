@@ -8,6 +8,9 @@ import { BLUR_EDGE, decodeBlurhash } from "./blurhash";
 import { createBootGate } from "./bootgate";
 import {
   KEEP_FRAME,
+  LOOK_FRAME,
+  TYPING_FRAME,
+  typingWakeDue,
   createMacAlerts,
   filesFromTransfer,
   keepAliveLive,
@@ -1505,6 +1508,7 @@ function renderChat(): void {
     autosize(true); // typed: the blink protects this keystroke whether or not it grew a line
     refreshSend();
     replyHold.typed(); // composing = keystroke freshness; content is irrelevant
+    macTypingWake();
   });
   // A Mac keyboard has no separate send key: Messages on the Mac sends on Return
   // and breaks a line on Option+Return (Shift+Return too), and the Mac app does
@@ -5558,6 +5562,12 @@ function resumeReconnect(): boolean {
 // stays exactly where it is: it is the second line, not the first.
 const KEEPALIVE_FRAME = "p"; // on screen now
 const AWAY_FRAME = "a"; // off screen, said once on the way out
+// What goes on the wire. The phone's "on screen now" wakes the worker; the Mac
+// says the same thing with a frame that does not, and wakes it when he starts
+// typing instead. The server reads which one arrived.
+function onTheWire(frame: string): string {
+  return MAC && frame === KEEPALIVE_FRAME ? LOOK_FRAME : frame;
+}
 let keepAliveTimer: ReturnType<typeof setInterval> | null = null;
 let lastKeepAliveAt = 0; // the Mac app finds a sleep as a gap between ticks
 
@@ -5567,15 +5577,28 @@ let lastKeepAliveAt = 0; // the Mac app finds a sleep as a gap between ticks
 // problem. Never queued, never retried: the next ping is twenty-five seconds
 // away and the server's freshness window is longer than that on purpose.
 function sendPresence(
-  frame: typeof KEEPALIVE_FRAME | typeof AWAY_FRAME | typeof KEEP_FRAME,
+  frame: typeof KEEPALIVE_FRAME | typeof AWAY_FRAME | typeof KEEP_FRAME | typeof TYPING_FRAME,
 ): void {
   if (!token) return; // logged out: the gate is showing and there is nobody here
   if (!ws || ws.readyState !== SOCKET_OPEN) return;
   try {
-    ws.send(frame);
+    ws.send(onTheWire(frame));
   } catch {
     /* the engine gave up on this socket between the check and the send */
   }
+}
+
+// The Mac app's wake: the first real input in the message box asks the server to
+// wake the worker, at most once a minute. The "input" event covers dictation and
+// input-method text too. Not the phone's: its look already woke the worker.
+let lastTypingWakeAt: number | null = null;
+function macTypingWake(): void {
+  if (!MAC) return;
+  const now = Date.now();
+  if (!typingWakeDue(now, lastTypingWakeAt)) return;
+  if (!ws || ws.readyState !== SOCKET_OPEN) return; // not spent: the next keystroke tries again
+  lastTypingWakeAt = now;
+  sendPresence(TYPING_FRAME);
 }
 
 function keepAliveTick(): void {
@@ -5606,7 +5629,7 @@ function keepAliveTick(): void {
   }
   syncWindowFocus();
   try {
-    ws?.send(presenceFrame(looking(), KEEPALIVE_FRAME));
+    ws?.send(onTheWire(presenceFrame(looking(), KEEPALIVE_FRAME)));
   } catch {
     connect(); // send() on a socket the engine has already given up on
   }
