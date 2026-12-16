@@ -32,5 +32,13 @@
       "hardenedRuntime": true,
       "signingIdentity": "-"
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDI1NjkyQkZFMjc5NDk1QTYKUldTbWxaUW4vaXRwSlExZ0M1clNUUGpTdHZvY0pubnpZc2d4a0Nwbm1QTWx0SlhjM2c0WEtYZVYK",
+      "endpoints": [
+        "https://github.com/AsteroidHunter/paratrooper/releases/download/mac-updates/latest.json"
+      ]
+    }
   }
 }

@@ -4,8 +4,8 @@
 // single-instance plugin first, so a second launch hands over before anything else starts), the
 // window's close and focus events, the Dock's reopen, and the start-up choice of first page.
 // The behaviour lives in address.rs (the address and its check), window.rs (the window and what
-// it may show), bridge.rs (the two calls the hosted page may make), menu.rs (the menu bar) and
-// shelllog.rs (the trail the checks read).
+// it may show), bridge.rs (the two calls the hosted page may make), menu.rs (the menu bar),
+// updates.rs (the updater) and shelllog.rs (the trail the checks read).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod address;
@@ -13,6 +13,7 @@ mod appkit;
 mod bridge;
 mod menu;
 mod shelllog;
+mod updates;
 mod window;
 
 use tauri::{Manager, RunEvent, WindowEvent};
@@ -33,6 +34,17 @@ fn main() {
         )
         // banners for the hosted page (bridge.rs); after the window-state plugin
         .plugin(tauri_plugin_notification::init())
+        // Open at Login: a LaunchAgent that starts the app hidden (the owner ticks it in the App
+        // menu; nothing here ever turns it on)
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .macos_launcher(tauri_plugin_autostart::MacosLauncher::LaunchAgent)
+                .arg("--hidden")
+                .app_name(menu::APP_NAME)
+                .build(),
+        )
+        // updates (updates.rs); the key and the address come from tauri.conf.json
+        .plugin(tauri_plugin_updater::Builder::new().build())
         // no script injected into pages: links are routed by window.rs, not by the plugin
         .plugin(
             tauri_plugin_opener::Builder::new()
@@ -49,10 +61,13 @@ fn main() {
             bridge::set_badge
         ])
         .manage(window::Allowed::default())
+        .manage(updates::Installed::default())
+        .manage(updates::Busy::default())
         .setup(|app| {
             let handle = app.handle();
             shelllog::start(handle);
             bridge::on_banner_tap(handle);
+            updates::start(handle);
             let hidden = window::launched_hidden(std::env::args());
             let debug = window::debug_address();
             let saved = handle
