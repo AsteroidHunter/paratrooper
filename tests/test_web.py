@@ -3009,14 +3009,15 @@ def test_start_up_survives_a_failing_drain_check(tmp_path, monkeypatch):
 _CHAT_URL = "/ws?token=tok&thread=d&since=0"
 
 
-def test_opening_the_chat_wakes_the_worker_at_most_once_a_minute(tmp_path, monkeypatch):
-    """Every open of the chat makes the socket, so that is where the sleeping
-    worker is woken: its cold start then runs while the owner reads and types.
-    One Render call a minute however often the socket reconnects, and Render's
+def test_looking_at_the_chat_wakes_the_worker_at_most_once_a_minute(tmp_path, monkeypatch):
+    """A look at the chat (the screen's first "on screen now") is where the
+    sleeping worker is woken: its cold start then runs while the owner reads and
+    types. One Render call a minute however often a screen looks, and Render's
     own health check never wakes anything."""
     import time
 
     import paratrooper.web.app as app_mod
+    from paratrooper.web.app import PRESENCE_PING
 
     now = [1000.0]
     monkeypatch.setattr(app_mod, "_clock", lambda: now[0])
@@ -3024,19 +3025,22 @@ def test_opening_the_chat_wakes_the_worker_at_most_once_a_minute(tmp_path, monke
     with TestClient(_booted_app(tmp_path, monkeypatch, render, queue)) as c:
         state = c.app.state.app_state
         booted = state.linger_task  # the countdown boot armed for an idle worker
-        with c.websocket_connect(_CHAT_URL):
+        with c.websocket_connect(_CHAT_URL) as sock:
+            sock.send_text(PRESENCE_PING)
             assert _eventually(lambda: render.resumed == 1)
-            # the open re-armed the countdown, so an open that never sends still
+            # the look re-armed the countdown, so an open that never sends still
             # lets the worker sleep
             assert _eventually(lambda: state.linger_task is not booted)
             assert state.linger_task is not None and not state.linger_task.done()
         for later in (1000.0, 1059.0):  # inside the minute: nothing more
             now[0] = later
-            with c.websocket_connect(_CHAT_URL):
+            with c.websocket_connect(_CHAT_URL) as sock:
+                sock.send_text(PRESENCE_PING)
                 time.sleep(0.2)
             assert render.resumed == 1
         now[0] = 1061.0  # past it: the worker is woken again
-        with c.websocket_connect(_CHAT_URL):
+        with c.websocket_connect(_CHAT_URL) as sock:
+            sock.send_text(PRESENCE_PING)
             assert _eventually(lambda: render.resumed == 2)
         for _ in range(3):  # Render's health check wakes nothing
             assert c.get("/api/health").json()["ok"] is True
@@ -3062,30 +3066,100 @@ def test_a_refused_socket_wakes_nothing(tmp_path, monkeypatch):
         assert c.app.state.app_state.wake_task is None
 
 
-def test_an_open_with_work_still_queued_wakes_the_worker_but_arms_no_countdown(
+def test_a_look_with_work_still_queued_wakes_the_worker_but_arms_no_countdown(
     tmp_path, monkeypatch
 ):
-    """A job waiting in the list is what the worker is for: the open resumes it,
+    """A job waiting in the list is what the worker is for: the look resumes it,
     and the countdown to suspend stays unarmed until that work has drained."""
+    from paratrooper.web.app import PRESENCE_PING
+
     render, queue = _FakeRender(), _FakeJobQueue(1)
     with TestClient(_booted_app(tmp_path, monkeypatch, render, queue)) as c:
         state = c.app.state.app_state
         assert state.linger_task is None  # boot saw pending work and armed nothing
-        with c.websocket_connect(_CHAT_URL):
+        with c.websocket_connect(_CHAT_URL) as sock:
+            sock.send_text(PRESENCE_PING)
             assert _eventually(lambda: render.resumed == 1)
-            assert _eventually(lambda: queue.polls >= 2)  # the open asked the drain check too
+            assert _eventually(lambda: queue.polls >= 2)  # the look asked the drain check too
             assert state.linger_task is None
 
 
-def test_an_open_without_render_control_has_nothing_to_wake(client):
-    """Without the cost saver the worker runs always-on: the open arms no
+def test_a_look_without_render_control_has_nothing_to_wake(client):
+    """Without the cost saver the worker runs always-on: a look arms no
     countdown and starts no resume call."""
+    from paratrooper.web.app import PRESENCE_PING
+
     state = client.app.state.app_state
     assert state.render is None
-    with client.websocket_connect(_CHAT_URL):
-        pass
+    with client.websocket_connect(_CHAT_URL) as sock:
+        sock.send_text(PRESENCE_PING)
+        assert _eventually(lambda: len(state.presence) == 1)
     assert state.linger_task is None
     assert state.wake_task is None
+
+
+def test_a_socket_that_never_looks_wakes_nothing(tmp_path, monkeypatch):
+    """A socket is not a reader: the Mac app holds one open with its window
+    closed and reopens one after every sleep. Opening one, and the keep and
+    away bytes, wake nothing."""
+    import time
+
+    from paratrooper.web.app import PRESENCE_AWAY, PRESENCE_KEEP
+
+    render, queue = _FakeRender(), _FakeJobQueue(0)
+    with TestClient(_booted_app(tmp_path, monkeypatch, render, queue)) as c:
+        with c.websocket_connect(_CHAT_URL) as sock:
+            sock.send_text(PRESENCE_KEEP)
+            sock.send_text(PRESENCE_AWAY)
+            time.sleep(0.3)
+        assert render.resumed == 0
+        assert c.app.state.app_state.wake_task is None
+
+
+def test_coming_back_to_the_chat_wakes_the_worker_again(tmp_path, monkeypatch):
+    """The first look after an "away" counts as a new look; a second look with
+    no away between is the same look and wakes nothing more."""
+    import time
+
+    import paratrooper.web.app as app_mod
+    from paratrooper.web.app import PRESENCE_AWAY, PRESENCE_PING
+
+    now = [1000.0]
+    monkeypatch.setattr(app_mod, "_clock", lambda: now[0])
+    render, queue = _FakeRender(), _FakeJobQueue(0)
+    with TestClient(_booted_app(tmp_path, monkeypatch, render, queue)) as c:
+        state = c.app.state.app_state
+        with c.websocket_connect(_CHAT_URL) as sock:
+            sock.send_text(PRESENCE_PING)
+            assert _eventually(lambda: render.resumed == 1)
+            sock.send_text(PRESENCE_AWAY)
+            assert _eventually(lambda: all(r.away for r in state.presence.values()))
+            now[0] = 1061.0
+            sock.send_text(PRESENCE_PING)
+            assert _eventually(lambda: render.resumed == 2)
+            now[0] = 1200.0
+            sock.send_text(PRESENCE_PING)  # no away between: the same look
+            time.sleep(0.3)
+            assert render.resumed == 2
+
+
+def test_the_keep_byte_moves_no_presence(client):
+    """The keep byte keeps a socket honest and says nothing about where the
+    reader is: alone it records nothing, and after a ping it changes neither the
+    stamp nor the flag."""
+    from paratrooper.web.app import PRESENCE_KEEP, PRESENCE_PING
+
+    state = client.app.state.app_state
+    with client.websocket_connect(_CHAT_URL) as sock:
+        sock.send_text(PRESENCE_KEEP)
+        sock.send_text(PRESENCE_PING)
+        assert _eventually(lambda: len(state.presence) == 1)
+        [record] = list(state.presence.values())
+        seen, away = record.seen, record.away
+        sock.send_text(PRESENCE_KEEP)
+        sock.send_text("stray")  # frames are read in order: this one landing proves the k did
+        sock.send_text(PRESENCE_KEEP)
+        assert (record.seen, record.away) == (seen, away)
 
 
 def test_worker_traffic_drops_a_countdown_armed_blind():

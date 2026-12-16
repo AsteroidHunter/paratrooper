@@ -309,9 +309,13 @@ def _linger_seconds() -> float:
 # So the client says where it is, over the socket it already holds open. The
 # keep-alive frame it was already sending every 25s doubles as "on screen now",
 # and it sends one more frame on the way out. No beacon, no extra request: this
-# is the one channel that is open exactly when the app is running.
+# is the one channel that is open exactly when the app is running. A Mac window
+# that is open but not in front sends a third byte instead of the ping, which
+# keeps its socket alive without claiming anybody is looking.
 PRESENCE_PING = "p"  # keep-alive AND "the app is on screen now" (pwa/src/main.ts)
 PRESENCE_AWAY = "a"  # sent once as the page goes hidden, before the keep-alive stops
+PRESENCE_KEEP = "k"  # keeps a socket honest and says nothing about where the reader is
+# (the Mac app, pwa/src/macapp.ts)
 
 # How old the last "on screen now" may be and still be believed.
 #
@@ -383,22 +387,30 @@ class AppState:
         )
 
 
-def _note_presence(state: AppState, thread_id: str, ws: WebSocket, *, on_screen: bool) -> None:
+def _note_presence(
+    state: AppState, thread_id: str, ws: WebSocket, *, on_screen: bool
+) -> bool:
     """Record one presence frame, and put a line on the trail when it CHANGED
     the answer. Every ping would otherwise write a line every 25 seconds per
-    socket, for ever, and bury the two edges that actually mean something."""
+    socket, for ever, and bury the two edges that actually mean something.
+
+    Returns True when this frame starts a look: it says on screen, and the
+    record was missing or away before it."""
     record = state.presence.get(ws)
     if record is None:
         record = state.presence[ws] = Presence(seen=time.monotonic())
         changed = True
+        started = on_screen
     else:
         changed = record.away != (not on_screen)
+        started = on_screen and record.away
     if on_screen:
         record.seen = time.monotonic()
     record.away = not on_screen
     if changed:
         _diag.info("holddiag presence thread=%s state=%s",
                    thread_id, "on-screen" if on_screen else "away")
+    return started
 
 
 def _on_screen(state: AppState, thread_id: str) -> float | None:
@@ -457,7 +469,8 @@ async def _resume_quietly(state: AppState) -> None:
 
 
 async def _wake_worker(state: AppState) -> None:
-    """Opening the app wakes the sleeping worker, so its 30 to 60 second cold
+    """A look at the chat (the first "on screen now" on a socket, or the first
+    after "gone") wakes the sleeping worker, so its 30 to 60 second cold
     start runs while the owner reads and types, not after the send. At most one
     Render call a minute, made in the background so the socket never waits on
     it. Then the linger countdown is (re)armed when nothing is pending, so an
@@ -1222,23 +1235,28 @@ def create_app(injected: AppState | None = None) -> FastAPI:
             await websocket.send_json(_frame(seq, m, meta))
         _diag.info("holddiag ws open thread=%s since=%d replayed=%d sockets=%d",
                    thread_id, since, len(rows), len(state.sockets.get(thread_id, set())))
-        # Every open of the chat makes this socket, so waking here costs no extra
-        # request; Render's health check never comes here and wakes nothing. A
-        # refused token has already returned above, so it wakes nothing either.
-        try:
-            await _wake_worker(state)
-        except Exception as exc:  # a failed wake must never close the chat
-            logger.warning("wake on socket open failed: %s", exc)
+        # A socket is not a reader: the Mac app holds one open with its window
+        # closed and reopens one after every sleep, so opening one wakes nothing.
+        # The worker is woken by a look, below.
         try:
             while True:
-                # the only frames the client sends up this socket, and both are
+                # the only frames the client sends up this socket, and all are
                 # one byte: where the reader is. Sends still go via POST, and
                 # anything else is ignored exactly as it always was.
                 frame = await websocket.receive_text()
                 if frame == PRESENCE_PING:
-                    _note_presence(state, thread_id, websocket, on_screen=True)
+                    if _note_presence(state, thread_id, websocket, on_screen=True):
+                        # a look that starts wakes the worker, so its cold start
+                        # runs while the reader reads and types; a failed wake
+                        # must never close the chat
+                        try:
+                            await _wake_worker(state)
+                        except Exception as exc:
+                            logger.warning("wake on a look failed: %s", exc)
                 elif frame == PRESENCE_AWAY:
                     _note_presence(state, thread_id, websocket, on_screen=False)
+                # PRESENCE_KEEP only proves the socket is alive: it falls through
+                # to the ignore path with every other frame
         except WebSocketDisconnect:
             pass
         finally:
