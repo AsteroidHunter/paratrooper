@@ -209,6 +209,10 @@ const APP_VERSION = "0.3.171"; // Updates reach every screen, the message bar an
 
 const TOKEN_KEY = "paratrooper_token";
 const THREAD_ID = "default"; // single user, single thread in v1
+// One id per page load, sent on the socket and on every send, so the server can
+// send a message to every other open screen and not back to this one. newId is
+// a hoisted function declaration that reads nothing else at module level.
+const CLIENT_ID = newId();
 let token = localStorage.getItem(TOKEN_KEY) ?? "";
 let lastSeq = 0;
 let oldestSeq = 0; // lowest seq applied; the ?before= cursor for older pages
@@ -5278,7 +5282,7 @@ function connect(): void {
   dropSocket();
   closingOnPurpose = false;
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  const url = `${proto}://${location.host}/ws?token=${encodeURIComponent(token)}&thread=${THREAD_ID}&since=${lastSeq}`;
+  const url = `${proto}://${location.host}/ws?token=${encodeURIComponent(token)}&thread=${THREAD_ID}&client=${CLIENT_ID}&since=${lastSeq}`;
   suppressAnim = true; // the catch-up replay must not animate or glide
   bootGate.reconnect(); // a new backlog is inbound: everything is replay again
   replayBuffer = []; // an old socket's unfinished catch-up re-delivers via since=
@@ -7179,6 +7183,8 @@ async function transmit(
       headers: { ...authHeaders(), "Content-Type": "application/json" },
       body: JSON.stringify({
         thread_id: THREAD_ID, text, attachments: keys, retract_seqs: retractSeqs,
+        // which screen is sending, so the server sends the message to the others
+        client_id: CLIENT_ID,
         // the compose time, straight off the bubble that has been standing in
         // the thread since the tap. The server stores it as this message's own
         // ts, so a Try Again — which reaches this line again with the same

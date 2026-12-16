@@ -253,6 +253,7 @@ function harness(options: { pageAge?: number } = {}) {
     token: "tok",
     TOKEN_KEY: "paratrooper_token",
     THREAD_ID: "default",
+    CLIENT_ID: "test-client",
     store,
     bootGate: createBootGate(),
     suppressAnim: true,
