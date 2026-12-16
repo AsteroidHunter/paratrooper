@@ -1219,26 +1219,29 @@ def create_app(injected: AppState | None = None) -> FastAPI:
         since = int(websocket.query_params.get("since", "0"))
         await websocket.accept()
         state = st()
-        state.sockets.setdefault(thread_id, set()).add(websocket)
-        if (name := _client_name(websocket.query_params.get("client"))) is not None:
-            state.clients[websocket] = name
-        # catch-up: replay everything the client missed
-        if since == 0:
-            # fresh login: only the recent window — older pages come via
-            # /api/history as the user pulls down (a year of thread should
-            # not replay on every reinstall)
-            rows = await asyncio.to_thread(state.store.messages_page, thread_id, limit=50)
-        else:
-            rows = await asyncio.to_thread(state.store.messages, thread_id, since_seq=since)
-        meta = await asyncio.to_thread(_page_meta, state.store, rows)
-        for seq, m in rows:
-            await websocket.send_json(_frame(seq, m, meta))
-        _diag.info("holddiag ws open thread=%s since=%d replayed=%d sockets=%d",
-                   thread_id, since, len(rows), len(state.sockets.get(thread_id, set())))
-        # A socket is not a reader: the Mac app holds one open with its window
-        # closed and reopens one after every sleep, so opening one wakes nothing.
-        # The worker is woken by a look, below.
+        # Everything after the id is recorded sits inside this try, the catch-up
+        # replay included: a socket that drops while it is being caught up used to
+        # skip the cleanup and stay in the table until the server restarted.
         try:
+            state.sockets.setdefault(thread_id, set()).add(websocket)
+            if (name := _client_name(websocket.query_params.get("client"))) is not None:
+                state.clients[websocket] = name
+            # catch-up: replay everything the client missed
+            if since == 0:
+                # fresh login: only the recent window — older pages come via
+                # /api/history as the user pulls down (a year of thread should
+                # not replay on every reinstall)
+                rows = await asyncio.to_thread(state.store.messages_page, thread_id, limit=50)
+            else:
+                rows = await asyncio.to_thread(state.store.messages, thread_id, since_seq=since)
+            meta = await asyncio.to_thread(_page_meta, state.store, rows)
+            for seq, m in rows:
+                await websocket.send_json(_frame(seq, m, meta))
+            _diag.info("holddiag ws open thread=%s since=%d replayed=%d sockets=%d",
+                       thread_id, since, len(rows), len(state.sockets.get(thread_id, set())))
+            # A socket is not a reader: the Mac app holds one open with its window
+            # closed and reopens one after every sleep, so opening one wakes nothing.
+            # The worker is woken by a look, below.
             while True:
                 # the only frames the client sends up this socket, and all are
                 # one byte: where the reader is. Sends still go via POST, and

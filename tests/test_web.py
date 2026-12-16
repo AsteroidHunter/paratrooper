@@ -2183,6 +2183,42 @@ def test_ws_fresh_login_gets_bounded_window(client):
             assert sock.receive_json()["payload"] == f"m{i}"
 
 
+def test_ws_dropped_during_catch_up_is_cleaned_up(client):
+    """A socket that drops while the server is replaying what it missed used to
+    skip the cleanup: its id and socket object stayed in the tables until the
+    server restarted. The handler is driven directly with a socket whose send
+    raises on the first replayed frame, so nothing depends on a test client's
+    close reaching the server loop in time."""
+    from starlette.websockets import WebSocketDisconnect
+
+    state = client.app.state.app_state
+    _seed(state.store, "d", 3)
+    endpoint = next(r.endpoint for r in client.app.routes if getattr(r, "path", "") == "/ws")
+
+    class DroppingSocket:
+        def __init__(self):
+            self.query_params = {"token": "tok", "thread": "d", "since": "0", "client": "mac1"}
+            self.sent = 0
+
+        async def accept(self):
+            pass
+
+        async def send_json(self, _frame):
+            self.sent += 1
+            raise WebSocketDisconnect(1006)
+
+        async def receive_text(self):  # never reached: the replay dies first
+            raise AssertionError("the loop must not start after a failed replay")
+
+    for _ in range(3):
+        sock = DroppingSocket()
+        asyncio.run(endpoint(sock))
+        assert sock.sent == 1
+        assert state.sockets.get("d", set()) == set()
+        assert sock not in state.clients
+        assert sock not in state.presence
+
+
 def _png_bytes(size=(640, 480), color=(200, 60, 60)) -> bytes:
     from io import BytesIO
 
