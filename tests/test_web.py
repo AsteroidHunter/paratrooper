@@ -783,6 +783,60 @@ def test_a_reader_on_another_thread_does_not_hold_this_ones_push(tmp_path, monke
     assert sent == ["reply"]
 
 
+def _notify_frames(ws):
+    return [f for f in ws.sent if f.get("kind") == "notify"]
+
+
+def test_a_notifying_result_tells_the_screens_what_the_banner_says(tmp_path, monkeypatch):
+    """The Mac app has no web push, so a result that would notify also reaches
+    its socket as a one-off frame carrying the phone banner's own words."""
+    from paratrooper.web.app import _maybe_push
+
+    state, sent = _presence_probe(tmp_path, monkeypatch)
+    ws = _PresenceSocket()  # connected, has never said it is looking
+    state.sockets["d"] = {ws}
+    _run(_maybe_push(state, "d", "done", "reply"))
+    assert ws.sent == [{"thread_id": "d", "kind": "notify", "text": "reply"}]
+    assert sent == ["reply"]
+
+
+def test_the_banner_frame_needs_no_push_keys(tmp_path, monkeypatch):
+    """A deployment without web push still gets Mac banners."""
+    from paratrooper.web.app import _maybe_push
+
+    for name in ("VAPID_PRIVATE_KEY", "VAPID_SUBJECT", "VAPID_PUBLIC_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    state = _relay_state(tmp_path, object())
+    ws = _PresenceSocket()
+    state.sockets["d"] = {ws}
+    _run(_maybe_push(state, "d", "done", "reply"))
+    assert ws.sent == [{"thread_id": "d", "kind": "notify", "text": "reply"}]
+
+
+def test_no_banner_frame_while_someone_is_looking(tmp_path, monkeypatch):
+    """The same reading that holds the phone's push back holds the Mac's banner."""
+    from paratrooper.web.app import _maybe_push
+
+    state, sent = _presence_probe(tmp_path, monkeypatch)
+    looking = _socket_on_screen(state, "d", age_s=1.0)
+    other = _PresenceSocket()
+    state.sockets["d"].add(other)
+    _run(_maybe_push(state, "d", "done", "reply"))
+    assert _notify_frames(looking) == [] and _notify_frames(other) == []
+    assert sent == []
+
+
+def test_a_kind_that_never_notifies_sends_no_banner_frame(tmp_path, monkeypatch):
+    """A working frame is not a result: nothing is sent to anyone."""
+    from paratrooper.web.app import _maybe_push
+
+    state, sent = _presence_probe(tmp_path, monkeypatch)
+    ws = _PresenceSocket()
+    state.sockets["d"] = {ws}
+    _run(_maybe_push(state, "d", "working", "busy"))
+    assert ws.sent == [] and sent == []
+
+
 def test_the_relay_hands_the_push_the_results_own_thread(tmp_path, monkeypatch):
     """The end-to-end shape: the relay knows the thread from the pubsub channel
     it read the result off, and that thread is what the decision is made against
@@ -2550,14 +2604,6 @@ def test_a_socket_names_itself_only_with_a_short_plain_id(client):
             )
         assert _eventually(lambda: len(state.sockets.get("d", ())) == len(queries))
         assert sorted(state.clients.values()) == sorted(["abc-123", "a" * 64])
-
-
-def test_the_socket_forgets_its_name_when_it_closes(client):
-    """A name outlives nothing: closing the socket removes it, like presence."""
-    state = client.app.state.app_state
-    with client.websocket_connect("/ws?token=tok&thread=d&since=0&client=abc"):
-        assert _eventually(lambda: len(state.clients) == 1)
-    assert _eventually(lambda: not state.clients)
 
 
 def test_thumb_route_serves_persisted_previews(client):

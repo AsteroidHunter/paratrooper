@@ -649,16 +649,27 @@ async def _maybe_push(state: AppState, thread_id: str, kind: str, payload: objec
     """Deliver one notifying result without doing database work in send threads."""
     cfg = push.config()
     text = push.notification_text(kind, state.notification_texts, payload)
-    if cfg is None or text is None:
+    if text is None:
         return
 
     # The reader is looking at this thread right now, so the reply is already on
     # its way onto his screen: no banner, no badge. Asked HERE rather than at
     # schedule time so the reading is taken in the last moment before the send —
-    # and after the two guards above, so a kind that never notifies at all does
-    # not write a "skipped" line for every log frame a job emits.
+    # and after the guard above, so a kind that never notifies at all does not
+    # write a "skipped" line for every log frame a job emits.
     if (fresh := _on_screen(state, thread_id)) is not None:
         logger.info("web push skipped: app on screen (thread=%s, fresh=%.1fs)", thread_id, fresh)
+        return
+
+    # The Mac app has no web push, so it is told over its socket, in the phone
+    # banner's own words. No ``seq``: the frame is never stored, cached or
+    # replayed, and a page from before this change drops it like every frame
+    # without one. Sent before the push-keys check so a deployment without web
+    # push still gets Mac banners, and decided by the same reading as the push.
+    await _send_to_sockets(
+        state, thread_id, {"thread_id": thread_id, "kind": "notify", "text": text}
+    )
+    if cfg is None:
         return
 
     # Snapshot subscriptions before entering provider threads. Cancellation can
