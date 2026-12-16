@@ -45,6 +45,17 @@ export function lookingNow(visible: boolean, mac: boolean, focused: boolean): bo
 }
 
 /**
+ * What a fresh reading of the window's focus means against the flag the page
+ * holds: "gained" or "lost" when they differ, null when they agree. Lets the
+ * page catch up when no focus event arrived (a window shown after a hidden
+ * launch, an app activated by another process).
+ */
+export function focusChange(held: boolean, live: boolean): "gained" | "lost" | null {
+  if (held === live) return null;
+  return live ? "gained" : "lost";
+}
+
+/**
  * Whether the keep-alive interval should be running. The phone stops it when
  * the page is hidden (a frozen page cannot tick anyway). The Mac app keeps it
  * ticking with its window closed, because a closed window still holds the

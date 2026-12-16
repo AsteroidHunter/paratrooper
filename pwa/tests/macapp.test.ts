@@ -8,6 +8,7 @@ import {
   KEEP_FRAME,
   createMacAlerts,
   filesFromTransfer,
+  focusChange,
   keepAliveLive,
   lookingNow,
   macBridge,
@@ -56,6 +57,34 @@ describe("looking", () => {
     expect(lookingNow(true, true, false)).toBe(false);
     expect(lookingNow(false, true, true)).toBe(false);
     expect(lookingNow(false, true, false)).toBe(false);
+  });
+});
+
+describe("the window's focus after a hidden launch", () => {
+  it("names a change only when the page's flag and the web view disagree", () => {
+    expect(focusChange(false, false)).toBeNull();
+    expect(focusChange(true, true)).toBeNull();
+    expect(focusChange(false, true)).toBe("gained");
+    expect(focusChange(true, false)).toBe("lost");
+  });
+
+  it("a page loaded while the window was hidden is looking once the window is shown, with no event", () => {
+    // loaded hidden: the web view has no focus, so the flag starts false
+    let held = false;
+    expect(lookingNow(false, true, held)).toBe(false);
+    // the window is shown and in front; no focus event reaches the page, but
+    // the next reading of the web view says so and the flag catches up
+    const change = focusChange(held, true);
+    expect(change).toBe("gained");
+    held = change === "gained" ? true : held;
+    expect(lookingNow(true, true, held)).toBe(true);
+    // and in front again later: nothing to do
+    expect(focusChange(held, true)).toBeNull();
+  });
+
+  it("another app coming forward after that is seen the same way", () => {
+    expect(focusChange(true, false)).toBe("lost");
+    expect(lookingNow(true, true, false)).toBe(false);
   });
 });
 

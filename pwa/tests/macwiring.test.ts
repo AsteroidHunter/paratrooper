@@ -52,12 +52,29 @@ describe("looking and the keep-alive", () => {
     expect(at).toBeGreaterThan(-1);
     const block = main.slice(at, main.indexOf("\n}\n", at));
     expect(block).toContain('window.addEventListener("focus"');
-    expect(block).toContain("windowFocused = true;");
-    expect(block).toContain("macAlerts?.looked();");
-    expect(block).toContain("windowFocused = false;");
-    expect(block).toContain("sendPresence(AWAY_FRAME)");
+    expect(block).toContain('addEventListener("focus", windowGainedFocus)');
+    expect(block).toContain('addEventListener("blur", windowLostFocus)');
+    expect(block).toContain('addEventListener("pageshow", syncWindowFocus)');
+    expect(fnBody("windowGainedFocus")).toContain("windowFocused = true;");
+    expect(fnBody("windowGainedFocus")).toContain("macAlerts?.looked();");
+    expect(fnBody("windowLostFocus")).toContain("windowFocused = false;");
+    expect(fnBody("windowLostFocus")).toContain("sendPresence(AWAY_FRAME)");
     expect(main.match(/addEventListener\("focus"/g)).toHaveLength(1);
     expect(main.match(/addEventListener\("blur"/g)).toHaveLength(1);
+  });
+
+  it("the flag is re-read from the web view when the window is shown, the app activates, a reply lands and each tick", () => {
+    const sync = fnBody("syncWindowFocus");
+    expect(sync).toContain("if (!MAC) return;");
+    expect(sync).toContain("focusChange(windowFocused, document.hasFocus())");
+    // the visibility handler, the notify frame and the keep-alive tick all re-read it first
+    const vis = main.indexOf('document.addEventListener("visibilitychange"');
+    expect(main.slice(vis, main.indexOf("clearBadge();", vis))).toContain("syncWindowFocus();");
+    const note = main.indexOf('if (m.kind === "notify") {');
+    expect(main.slice(note, main.indexOf("return;", note))).toMatch(
+      /syncWindowFocus\(\);[^\n]*\n\s*if \(macAlerts && !looking\(\)/,
+    );
+    expect(fnBody("keepAliveTick")).toContain("syncWindowFocus();");
   });
 
   it("the tick's sleep check runs only in the Mac app", () => {

@@ -11,6 +11,7 @@ import {
   createMacAlerts,
   filesFromTransfer,
   keepAliveLive,
+  focusChange,
   lookingNow,
   macBridge,
   optionReturnBreaks,
@@ -5379,6 +5380,7 @@ function connect(): void {
       // nobody is looking; the phone never acts on it, its banners come from web
       // push (macAlerts is null there)
       if (m.kind === "notify") {
+        syncWindowFocus(); // the decision below must not rest on a stale flag
         if (macAlerts && !looking() && typeof m.text === "string") macAlerts.arrived(m.text);
         return;
       }
@@ -5484,6 +5486,33 @@ function looking(): boolean {
   return lookingNow(pageVisible(), MAC !== null, windowFocused);
 }
 
+// The Mac window's focus can change without a focus or blur event reaching the
+// page: the window is created hidden and shown later, or the app comes forward
+// when another process launched it. A cached flag alone then stays wrong, and
+// the page, the server and the Dock disagree. So the flag is re-read from the
+// web view itself at the moments that matter (the window shown, the app
+// activated, a reply arriving, each keep-alive tick) and a change is handled
+// exactly as the focus and blur events handle it.
+function syncWindowFocus(): void {
+  if (!MAC) return;
+  const change = focusChange(windowFocused, document.hasFocus());
+  if (change === "gained") windowGainedFocus();
+  else if (change === "lost") windowLostFocus();
+}
+
+function windowGainedFocus(): void {
+  windowFocused = true;
+  if (pageVisible()) sendPresence(KEEPALIVE_FRAME);
+  macAlerts?.looked();
+  const box = document.getElementById("text");
+  if (box && document.activeElement === document.body) box.focus();
+}
+
+function windowLostFocus(): void {
+  windowFocused = false;
+  sendPresence(AWAY_FRAME);
+}
+
 // Close a socket we are finished with WITHOUT its onclose arming the blind
 // two-second retry — the caller is connecting again in the same task, and two
 // reconnects racing is how one dead socket becomes three.
@@ -5575,6 +5604,7 @@ function keepAliveTick(): void {
     connect(); // replaces the wedged socket; catch-up via ?since=
     return;
   }
+  syncWindowFocus();
   try {
     ws?.send(presenceFrame(looking(), KEEPALIVE_FRAME));
   } catch {
@@ -7934,6 +7964,7 @@ function clearBadge(): void {
 // edge to it, alongside the badge and push work that were already here.
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
+    syncWindowFocus();
     clearBadge();
     void pushNotifications?.check();
     resumeVisible();
@@ -7968,17 +7999,11 @@ if (MAC) {
     e.preventDefault();
     if (chatShowing()) takePicks(photosOnly(filesFromTransfer(e.dataTransfer)));
   });
-  window.addEventListener("focus", () => {
-    windowFocused = true;
-    if (pageVisible()) sendPresence(KEEPALIVE_FRAME);
-    macAlerts?.looked();
-    const box = document.getElementById("text");
-    if (box && document.activeElement === document.body) box.focus();
-  });
-  window.addEventListener("blur", () => {
-    windowFocused = false;
-    sendPresence(AWAY_FRAME);
-  });
+  window.addEventListener("focus", windowGainedFocus);
+  window.addEventListener("blur", windowLostFocus);
+  // the window shown after a hidden launch, or the app activated, may bring no
+  // focus event at all
+  window.addEventListener("pageshow", syncWindowFocus);
 }
 
 if ("serviceWorker" in navigator) {

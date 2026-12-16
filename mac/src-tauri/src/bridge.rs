@@ -98,11 +98,6 @@ pub fn clip(text: &str) -> String {
     text.chars().take(MAX_TEXT_CHARS).collect()
 }
 
-// A banner is wanted unless the reader is already looking at the window: in front and visible.
-pub fn wants_banner(focused: bool, visible: bool) -> bool {
-    !(focused && visible)
-}
-
 // The Dock badge for a count: none at 0, the number up to 9999.
 pub fn badge_value(count: u32) -> Option<i64> {
     match count {
@@ -111,15 +106,13 @@ pub fn badge_value(count: u32) -> Option<i64> {
     }
 }
 
-// A banner "New message" with the text, unless the window is in front and visible.
+// A banner "New message" with the text. The page decides whether anybody is looking and only
+// calls this when nobody is, so the page, the Dock count and the server's push all rest on one
+// answer. The shell used to second-guess it from the native window's key state, which disagreed
+// with the page after a hidden launch or when another process activated the app, and the banner
+// was lost while the Dock number still went up.
 #[tauri::command]
-pub fn notify(app: AppHandle, window: WebviewWindow, text: String) {
-    let focused = window.is_focused().unwrap_or(false);
-    let visible = window.is_visible().unwrap_or(false);
-    if !wants_banner(focused, visible) {
-        shelllog::log("notify skipped");
-        return;
-    }
+pub fn notify(app: AppHandle, text: String) {
     let text = clip(&text);
     shelllog::log(&format!("notify chars={}", text.chars().count()));
     if let Err(why) = app.notification().builder().title(TITLE).body(text).show() {
@@ -217,14 +210,6 @@ mod tests {
         assert_eq!(clip(&"a".repeat(250)).chars().count(), 200);
         let long = "é".repeat(300);
         assert_eq!(clip(&long).chars().count(), 200);
-    }
-
-    #[test]
-    fn a_banner_is_wanted_unless_the_window_is_in_front_and_visible() {
-        assert!(!wants_banner(true, true));
-        assert!(wants_banner(true, false));
-        assert!(wants_banner(false, true));
-        assert!(wants_banner(false, false));
     }
 
     #[test]
