@@ -7,10 +7,13 @@ import { describe, expect, it, vi } from "vitest";
 import {
   KEEP_FRAME,
   createMacAlerts,
+  filesFromTransfer,
   keepAliveLive,
   lookingNow,
   macBridge,
+  photosOnly,
   presenceFrame,
+  returnSends,
   slept,
 } from "../src/macapp";
 
@@ -116,5 +119,67 @@ describe("alerts", () => {
     expect(b.setBadge.mock.calls).toEqual([[0], [1], [0]]);
     alerts.arrived("y");
     expect(b.setBadge).toHaveBeenLastCalledWith(1);
+  });
+});
+
+describe("Return sends", () => {
+  const key = (over: Partial<Parameters<typeof returnSends>[0]> = {}) => ({
+    key: "Enter",
+    shiftKey: false,
+    altKey: false,
+    metaKey: false,
+    ctrlKey: false,
+    isComposing: false,
+    keyCode: 13,
+    ...over,
+  });
+
+  it("sends on a plain Return", () => {
+    expect(returnSends(key())).toBe(true);
+  });
+
+  it("adds a line instead on Shift, Option, Command or Control", () => {
+    for (const mod of ["shiftKey", "altKey", "metaKey", "ctrlKey"] as const) {
+      expect(returnSends(key({ [mod]: true }))).toBe(false);
+    }
+  });
+
+  it("leaves a Return that is still composing to the input method or dictation", () => {
+    expect(returnSends(key({ isComposing: true }))).toBe(false);
+    expect(returnSends(key({ keyCode: 229 }))).toBe(false);
+  });
+
+  it("ignores every other key", () => {
+    expect(returnSends(key({ key: "a" }))).toBe(false);
+  });
+});
+
+describe("photos only", () => {
+  const f = (name: string, type: string) => new File(["x"], name, { type });
+
+  it("keeps image types and drops the rest", () => {
+    const keep = f("a.png", "image/png");
+    expect(photosOnly([keep, f("a.txt", "text/plain"), f("a.pdf", "application/pdf")])).toEqual([
+      keep,
+    ]);
+  });
+
+  it("judges a file with no type by its name, whatever the case", () => {
+    for (const name of ["a.jpg", "a.JPEG", "a.png", "a.gif", "a.webp", "a.HEIC", "a.heif"]) {
+      expect(photosOnly([f(name, "")])).toHaveLength(1);
+    }
+    for (const name of ["a.txt", "a.mov", "png", "a.png.exe"]) {
+      expect(photosOnly([f(name, "")])).toHaveLength(0);
+    }
+  });
+
+  it("trusts a type over a name", () => {
+    expect(photosOnly([f("photo.png", "text/plain")])).toHaveLength(0);
+  });
+
+  it("reads the files off a transfer, or none", () => {
+    expect(filesFromTransfer(null)).toEqual([]);
+    const a = f("a.png", "image/png");
+    expect(filesFromTransfer({ files: [a] } as unknown as DataTransfer)).toEqual([a]);
   });
 });

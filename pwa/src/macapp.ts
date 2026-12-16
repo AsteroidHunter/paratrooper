@@ -106,3 +106,45 @@ export function createMacAlerts(bridge: MacBridge): MacAlerts {
     },
   };
 }
+
+// --- the Mac keyboard and what it can hand over ----------------------------------
+
+/**
+ * Whether this key press sends the message. A Mac keyboard has no separate send
+ * key: Messages on the Mac sends on Return and breaks a line on Option+Return,
+ * and so does the Mac app. Shift+Return adds a line too, and nothing sends while
+ * an input method or dictation is still composing: it owns that Return (the
+ * composition's own key code is 229).
+ */
+export function returnSends(e: {
+  key: string;
+  shiftKey: boolean;
+  altKey: boolean;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  isComposing: boolean;
+  keyCode: number;
+}): boolean {
+  if (e.key !== "Enter") return false;
+  if (e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return false;
+  return !e.isComposing && e.keyCode !== 229;
+}
+
+// The kinds the server accepts as photos: jpeg, png, gif, webp and heif
+// (src/paratrooper/web/uploads.py). A file with no type is judged by its name.
+const PHOTO_NAME = /\.(jpe?g|png|gif|webp|heic|heif)$/i;
+
+/**
+ * Only the photos among these files. The Mac's file panel ignores the input's
+ * `accept`, and a drop or a paste can carry anything, so everything that goes
+ * into the tray passes this first. Anything else is skipped silently; the
+ * server's own refusal sentence still covers whatever slips through.
+ */
+export function photosOnly(files: File[]): File[] {
+  return files.filter((f) => (f.type ? f.type.startsWith("image/") : PHOTO_NAME.test(f.name)));
+}
+
+/** the files a paste or a drop carries, or none */
+export function filesFromTransfer(dt: DataTransfer | null): File[] {
+  return Array.from(dt?.files ?? []);
+}
