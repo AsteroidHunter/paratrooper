@@ -15,6 +15,8 @@ one on purpose.
 | Phone-app packages | `pwa/package-lock.json` | `Dockerfile.web` installs with `npm ci`, which refuses to drift from the lock |
 | Base images | `FROM ...@sha256:` in all three Dockerfiles | tag and date named in the comment above each |
 | Chromium | follows `playwright` in `constraints-agent.txt` | the browser revision is chosen by the pinned package, not fetched loose |
+| Mac app crates and Tauri command line | `mac/src-tauri/Cargo.toml` (`=`), `mac/src-tauri/Cargo.lock`, `mac/package-lock.json` | built on a Mac or GitHub's macOS runner only, never in an image; `npm ci` in `mac/` |
+| Mac release workflow | `.github/workflows/release-mac.yml`: actions by commit hash, Node and Rust by exact version in its `env` | runs only on GitHub, when the owner starts a release |
 
 `pyproject.toml` keeps ranges, not pins. The ranges are the intent, the floor
 each package has to clear for the code to work. The constraints files are the
@@ -148,4 +150,8 @@ Pinning has an edge, and this is where it currently sits.
 `FROM` line in any Dockerfile carries a bare tag instead of a digest, if a
 Dockerfile installs without its `-c`, or if the phone-app build stops using
 `npm ci`. It is there so that adding a package and forgetting to pin it is a
-red suite rather than a surprise on a rebuild months later.
+red suite rather than a surprise on a rebuild months later. The same file also
+fails if a crate in `mac/src-tauri/Cargo.toml` is not pinned with `=`, if the
+Mac app's Tauri command line drifts (`^` or `~`) or loses its lock file, or if the
+Mac app's three version fields disagree; `tests/test_mac_release_workflow.py`
+fails if the release workflow stops pinning its actions by commit hash.

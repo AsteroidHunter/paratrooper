@@ -15,6 +15,7 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -766,6 +767,41 @@ def test_the_phone_app_builds_from_its_lock_file():
     assert "npm ci" in dockerfile
     assert not re.search(r"RUN npm install\b", dockerfile)
     assert (REPO_ROOT / "pwa" / "package-lock.json").exists()
+
+
+def test_the_mac_app_pins_every_crate_exactly():
+    """Every crate of the Mac app is named with `=`, so a build resolves exactly what was
+    checked, and the resolution is committed. Cargo reads a bare "1.2" as "^1.2"."""
+    cargo = tomllib.loads((REPO_ROOT / "mac" / "src-tauri" / "Cargo.toml").read_text())
+    tables = [cargo.get("dependencies", {}), cargo.get("build-dependencies", {})]
+    for target in cargo.get("target", {}).values():
+        tables += [target.get("dependencies", {}), target.get("build-dependencies", {})]
+    entries = {name: spec for table in tables for name, spec in table.items()}
+    assert entries
+    for name, spec in entries.items():
+        version = spec if isinstance(spec, str) else spec.get("version", "")
+        assert version.startswith("="), f"{name} is not pinned with =: {spec!r}"
+    assert (REPO_ROOT / "mac" / "src-tauri" / "Cargo.lock").exists()
+
+
+def test_the_mac_app_pins_its_tauri_command_line():
+    """The Tauri command line is exact in `mac/package.json` and locked, so `npm ci` in
+    `mac/` builds with the version that was checked."""
+    package = json.loads((REPO_ROOT / "mac" / "package.json").read_text())
+    dev = package["devDependencies"]
+    assert "@tauri-apps/cli" in dev
+    for name, version in dev.items():
+        assert not version.startswith(("^", "~")), f"{name} floats: {version}"
+    assert (REPO_ROOT / "mac" / "package-lock.json").exists()
+
+
+def test_the_mac_app_has_one_version():
+    """`tauri.conf.json`, `Cargo.toml` and `package.json` name the same version, so the app
+    a release is tagged for is the app that was built."""
+    conf = json.loads((REPO_ROOT / "mac" / "src-tauri" / "tauri.conf.json").read_text())
+    cargo = tomllib.loads((REPO_ROOT / "mac" / "src-tauri" / "Cargo.toml").read_text())
+    package = json.loads((REPO_ROOT / "mac" / "package.json").read_text())
+    assert conf["version"] == cargo["package"]["version"] == package["version"]
 
 
 # --- the configured branch word ([site] branch_prefix) ------------------------
