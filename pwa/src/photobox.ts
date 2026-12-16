@@ -15,6 +15,12 @@
 // is its own width capped by the bubble's share of the row, and its height
 // follows from the aspect ratio. Never upscaled: a photo narrower than the cap
 // keeps its own size, which is what max-width alone would leave it at.
+//
+// Where a pointer can hover and is fine (a Mac window), the stylesheet adds a
+// second cap, --shot-cap, so a photo stays modest however wide the window is.
+// main.ts reads it back in pixels and passes it as capPx, and the seat takes
+// the smaller of the two caps, as the stylesheet does. The phone has no such
+// cap and passes 0.
 
 // the one shape a rect takes in this app, shared with the flight's math rather
 // than restated here (the gap section at the foot of this file uses it)
@@ -27,12 +33,14 @@ export interface PhotoBox {
   height: number;
 }
 
-export function photoBox(natW: number, natH: number, rowW: number): PhotoBox {
+export function photoBox(natW: number, natH: number, rowW: number, capPx = 0): PhotoBox {
   if (!(natW > 0) || !(natH > 0)) return { width: 0, height: 0 };
   // a row that cannot be measured (a thread with no layout yet) must never
   // collapse the photo to nothing: fall back to its natural width, which the
   // stylesheet's max-width still caps on its own
-  const cap = rowW > 0 ? rowW * SHOT_MAX_WIDTH : natW;
+  let cap = rowW > 0 ? rowW * SHOT_MAX_WIDTH : natW;
+  // the wide-window cap, when the stylesheet has one: the smaller of the two
+  if (capPx > 0) cap = Math.min(cap, capPx);
   const width = Math.min(natW, cap);
   return { width, height: (width * natH) / natW };
 }

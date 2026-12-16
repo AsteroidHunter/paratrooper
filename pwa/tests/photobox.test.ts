@@ -169,6 +169,34 @@ async function microtasks(): Promise<void> {
   for (let i = 0; i < 8; i++) await Promise.resolve();
 }
 
+describe("photoBox with the wide-window cap", () => {
+  it("a cap below the row's share wins, ratio kept", () => {
+    const box = photoBox(4000, 2000, 1200, 340);
+    expect(box.width).toBe(340);
+    expect(box.height).toBe(170);
+  });
+
+  it("a cap above the row's share changes nothing", () => {
+    expect(photoBox(4000, 2000, ROW, 340)).toEqual(photoBox(4000, 2000, ROW));
+  });
+
+  it("an unmeasured row falls back to the cap, not the photo's own width", () => {
+    const box = photoBox(1170, 2532, 0, 340);
+    expect(box.width).toBe(340);
+    expect(box.height).toBeCloseTo(renderedHeight(1170, 2532, 340), 10);
+  });
+
+  it("no cap is exactly the phone's answer", () => {
+    for (const rowW of [0, 320, 358, 820]) {
+      expect(photoBox(4032, 3024, rowW, 0)).toEqual(photoBox(4032, 3024, rowW));
+    }
+  });
+
+  it("never upscales a photo smaller than the cap", () => {
+    expect(photoBox(120, 90, 1200, 340).width).toBe(120);
+  });
+});
+
 describe("whenDrawn: nothing shows a photo until the pixels are there", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
@@ -388,7 +416,7 @@ describe("photo send wiring: the seat is taken, and nothing is waited on", () =>
 
   it("the box is written onto the row before the pin, from ratio and row width", () => {
     const send = fnBody("send");
-    const reserve = send.indexOf("photoBox(nat[0], nat[1], rowW)");
+    const reserve = send.indexOf("photoBox(nat[0], nat[1], rowW, shotCap())");
     expect(reserve).toBeGreaterThan(-1);
     expect(reserve).toBeLessThan(send.indexOf("scrollToBottom(true)"));
     expect(send).toContain("img.width = nat[0]"); // the ratio height:auto reads
@@ -514,7 +542,7 @@ describe("the sent row carries the placeholder until the pixels are there", () =
   it("it costs the seat nothing: pseudo-elements over a box the photo already sized", () => {
     expect(css).toMatch(/\.msg\.shot:has\(img\.waiting\) \{ position: relative; \}/);
     // the reserved box is still the only thing sizing the row
-    expect(fnBody("send")).toContain("photoBox(nat[0], nat[1], rowW)");
+    expect(fnBody("send")).toContain("photoBox(nat[0], nat[1], rowW, shotCap())");
     expect(css).not.toMatch(/\.msg\.shot:has\(img\.waiting\)::before \{[^}]*height: \d/);
   });
 
@@ -1077,7 +1105,7 @@ describe("the attach never blocks on undecoded pixels", () => {
   it("the seat and the placeholder still stand while the pixels cook", () => {
     // the pair is what makes the async decode invisible: the bubble is full
     // size from the insert and plainly says a photo is coming
-    expect(fnBody("send")).toContain("photoBox(nat[0], nat[1], rowW)");
+    expect(fnBody("send")).toContain("photoBox(nat[0], nat[1], rowW, shotCap())");
     expect(fnBody("prepareShot")).toContain("img.classList.add(WAIT_CLASS)");
   });
 });

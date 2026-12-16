@@ -1151,6 +1151,27 @@ html, body {
    landscape strip. main.ts writes the real ratio inline next to the attributes,
    declared, and a declared ratio has no `auto` to step aside with. */
 .msg.shot img { max-width: 100%; height: auto; border-radius: 18px; display: block; cursor: zoom-in; }
+/* Wide windows: where a pointer can hover and is fine (a Mac's mouse or
+   trackpad), a bubble stops at a readable line and a photo at a modest size,
+   instead of at three quarters of however wide the window is. Nothing here
+   measures a width or a device: the gate is the INPUT, which an iPhone in any
+   orientation never matches (its pointer is coarse and cannot hover), so the
+   phone keeps every number it has. The caps are typographic and in em so they
+   grow with the text: 32em of the 17px type is about 65 characters a line, and
+   a photo's 20em is about the size it has on a phone. --shot-cap is registered
+   as a length so its computed value is in pixels, which is what photoBox reads
+   back (main.ts shotCap) so a sent photo's reserved seat equals the box it
+   renders in. */
+@property --shot-cap {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .thread { --shot-cap: 20em; }
+  .msg { max-width: min(75%, 32em); }
+  .msg.shot { max-width: min(75%, var(--shot-cap)); }
+}
 /* The photo's corner is the text bubble's, 18px: Messages' photos measured
    the same radius as its text bubbles (runs.ts), and the tail below assumes
    that circle. Photos carry the tail under the same rule as text; of two sent

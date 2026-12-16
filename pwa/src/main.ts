@@ -2457,7 +2457,8 @@ function takeShot(file: File): HTMLImageElement {
 const threadEl = () => document.getElementById("thread")!;
 
 // --- bubble width fit (bubblefit.ts holds the rule and the arithmetic) --------
-// A wrapped bubble is laid out at the 75% cap and its text is wrapped inside
+// A wrapped bubble is laid out at the stylesheet's cap (75% of the row, and with
+// a fine pointer a readable line) and its text is wrapped inside
 // that box, so whatever the last word of each line could not use is left as
 // bare bubble on the right. bubblefit.ts caps each one at its widest RENDERED
 // line instead; this half is the DOM it reads and the frame it runs in.
@@ -7010,6 +7011,14 @@ function prepareShot(url: string): Shot {
 
 // the width one .row spans: the thread's content box, since rows are its direct
 // flex children (the .evt wrappers are display:contents and have no box)
+// The stylesheet's own cap on a photo's width, in pixels, where a pointer can
+// hover and is fine (--shot-cap, a registered length so it computes to px);
+// 0 everywhere else, which is the phone: the seat then has only the row's share.
+function shotCap(): number {
+  const value = getComputedStyle(threadEl()).getPropertyValue("--shot-cap").trim();
+  return value.endsWith("px") ? parseFloat(value) || 0 : 0;
+}
+
 function threadContentWidth(): number {
   const t = threadEl();
   const cs = getComputedStyle(t);
@@ -7147,7 +7156,7 @@ async function send(): Promise<void> {
       // stylesheet's height:auto reads it) and the used width from the bubble's
       // share of the row. That is the box the photo still occupies once it
       // paints, so the pin below has nothing left to grow past.
-      const box = photoBox(nat[0], nat[1], rowW);
+      const box = photoBox(nat[0], nat[1], rowW, shotCap());
       img.width = nat[0];
       img.height = nat[1];
       img.style.width = `${box.width}px`;

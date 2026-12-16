@@ -1,6 +1,7 @@
 // Bubble width fit — a wrapped bubble ends at its longest line, not at the cap.
 //
-// The dead space he photographed: .msg is a flex item with max-width: 75%, and
+// The dead space he photographed: .msg is a flex item with max-width: 75% (and,
+// with a fine pointer, a readable line: styles.css), and
 // that is the whole of the browser's sizing answer for text that does not fit
 // on one line. The box is set to the cap FIRST and the text is wrapped inside
 // it afterwards, and nothing ever goes back to shrink the box onto the lines
