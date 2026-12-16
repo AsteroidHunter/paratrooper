@@ -757,6 +757,7 @@ interface ServerMsg {
   attachment_dims?: ([number, number] | null)[]; // thumb sizes, index-aligned; null = undecodable preview
   attachment_blurhashes?: (string | null)[]; // ~28-char previews, same index, same null rule
   ts?: string; // ISO-8601, server clock (live, replay and the send ACK alike)
+  text?: string; // a "notify" frame's banner words; never on a stored row
 }
 
 const app = document.getElementById("app")!;
@@ -1306,6 +1307,7 @@ function unregisterPushOnLogout(): void {
 }
 
 function leaveChat(): void {
+  macAlerts?.reset(); // a signed-out Mac app shows no count
   unregisterPushOnLogout(); // first: it needs the token the next lines throw away
   pushNotifications?.stop();
   pushNotifications = null;
@@ -5341,6 +5343,13 @@ function connect(): void {
     if (!m.seq) {
       // ephemeral kinds bypass the store: they are presence, not history.
       // (working is keyed now — the stored row drives the Read receipt)
+      // the server's banner for the Mac app, sent when a result would notify and
+      // nobody is looking; the phone never acts on it, its banners come from web
+      // push (macAlerts is null there)
+      if (m.kind === "notify") {
+        if (macAlerts && !looking() && typeof m.text === "string") macAlerts.arrived(m.text);
+        return;
+      }
       if (m.kind === "typing") showTyping(); // dots self-expire if it wasn't for you
       return;
     }
@@ -7819,7 +7828,9 @@ function startPushNotifications(): void {
   let publicKeyForWorker: string | null = null;
 
   pushNotifications = createPushSetup<PushSubscription>({
-    supported: () => pushApisSupported(reg),
+    // the Mac app's banners come over its socket; a web push subscription there,
+    // should WebKit ever offer one, would ring twice for the same reply
+    supported: () => !MAC && pushApisSupported(reg),
     needsExtraSteps: () => isBraveBrowser(navigator),
     permission: () => Notification.permission,
     requestPermission: () => Notification.requestPermission(),

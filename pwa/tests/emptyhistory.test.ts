@@ -285,6 +285,7 @@ function harness(options: { pageAge?: number } = {}) {
     loadingScreen: { lifted: () => true },
     pageVisible: () => true,
     looking: () => true,
+    macAlerts: null,
     sendPresence: () => {},
     checkServerVersion: async () => {},
     bootSettlePin: async () => {},

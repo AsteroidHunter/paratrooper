@@ -65,3 +65,29 @@ describe("looking and the keep-alive", () => {
     expect(body).toMatch(/reason: "slept"/);
   });
 });
+
+describe("banners and the badge", () => {
+  it("the alerts exist only with a bridge", () => {
+    expect(main).toContain("const macAlerts = MAC ? createMacAlerts(MAC) : null;");
+  });
+
+  it("a notify frame rings only the Mac app, only when nobody is looking, and is never stored", () => {
+    const at = main.indexOf('if (m.kind === "notify") {');
+    expect(at).toBeGreaterThan(-1);
+    const block = main.slice(at, main.indexOf("return;", at));
+    expect(block).toContain('macAlerts && !looking() && typeof m.text === "string"');
+    expect(block).toContain("macAlerts.arrived(m.text)");
+    // inside the branch for frames with no seq, before the typing line
+    const seqGate = main.lastIndexOf("if (!m.seq) {", at);
+    expect(seqGate).toBeGreaterThan(-1);
+    expect(main.indexOf('if (m.kind === "typing") showTyping()', at)).toBeGreaterThan(at);
+  });
+
+  it("signing out clears the count", () => {
+    expect(fnBody("leaveChat")).toContain("macAlerts?.reset();");
+  });
+
+  it("web push is switched off in the Mac app", () => {
+    expect(main).toContain("supported: () => !MAC && pushApisSupported(reg),");
+  });
+});
