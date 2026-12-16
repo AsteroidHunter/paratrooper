@@ -24,3 +24,6 @@ config/paratrooper*.toml
 *.local
 **/*.local
 .DS_Store
+
+# no image builds the Mac app; keep its sources and toolchain out of every build context
+mac/

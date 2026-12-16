@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Paratrooper</title>
+    <link rel="stylesheet" href="first-launch.css" />
+  </head>
+  <body>
+    <main class="card">
+      <img class="logo" src="topbar-logo.png" alt="" width="70" height="80" />
+      <h1>Paratrooper</h1>
+      <form id="form" autocomplete="off">
+        <label for="address">Enter your Paratrooper's address.</label>
+        <input
+          id="address"
+          name="address"
+          type="text"
+          inputmode="url"
+          autocapitalize="off"
+          autocorrect="off"
+          spellcheck="false"
+          placeholder="your-paratrooper.onrender.com"
+          autofocus
+        />
+        <button id="connect" type="submit">Connect</button>
+        <p id="refusal" role="alert"></p>
+      </form>
+    </main>
+    <script src="first-launch.js"></script>
+  </body>
+</html>

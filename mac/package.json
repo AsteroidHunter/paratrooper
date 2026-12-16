@@ -1,0 +1,14 @@
+{
+  "name": "paratrooper-mac",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "description": "Paratrooper for the Mac: a Tauri shell around the owner's hosted Paratrooper page",
+  "scripts": {
+    "tauri": "tauri",
+    "first-launch": "node scripts/first-launch.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1"
+  }
+}

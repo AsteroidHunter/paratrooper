@@ -44,3 +44,6 @@ site_checkout/
 
 # OS
 .DS_Store
+
+# Mac app (mac/): the first-launch page is copied here by `npm run first-launch` at build time
+mac/first-launch-dist/
