@@ -1,0 +1,480 @@
+name: release-mac
+
+# Builds Paratrooper for the Mac as one universal app (Apple silicon and Intel), signs and
+# notarizes it, and makes the disk image people download and the archive installed copies
+# update from. Two ways to start it:
+#
+#   a real release   pushing a tag mac-vMAJOR.MINOR.PATCH, where the tag equals the version in
+#                    mac/src-tauri/tauri.conf.json and the tagged commit is on build-v0. Two
+#                    approvals in the `mac-release` environment: the first before anything is
+#                    built or signed (job `sign`), which then makes a DRAFT release for the tag
+#                    holding Paratrooper-<version>.dmg and SHA256SUMS; the signed app is checked
+#                    and opened on an Intel runner (job `intel-check`); and the second approval,
+#                    before the three files installed copies and newcomers read are replaced on
+#                    the pre-release tagged `mac-updates` (job `feed`), which is the step that
+#                    makes installed copies update. Publishing the draft is a separate step,
+#                    by hand, after that.
+#   a practice run   "Run workflow" on a branch (workflow_dispatch). The same build, signing,
+#                    notarization, disk image and Intel check, behind the first approval only,
+#                    but nothing is published: the disk image goes to a DRAFT release named
+#                    mac-practice-<version>-run<number> (a draft is seen only by people with
+#                    write access), and the run's summary says where. The `mac-updates` release
+#                    is never read or changed: `feed` does not run outside a tag push, and the
+#                    script that touches it refuses any other event and any other tag too.
+#
+# No build output is kept as a workflow artifact (anyone signed in to GitHub can download one
+# from a public repository). The four files the later jobs need pass from `sign` to `intel-check`
+# and `feed` through a staging draft release (mac-staging-<run id>), seen only by people with
+# write access, that the last job deletes; their hashes pass as a job output and are checked at
+# every step. The app is built inside `sign`, after the first approval, so it passes through no
+# other place. The app is compiled first, with no secret in reach (`tauri build --no-bundle`), and
+# only then bundled, signed, notarized and stapled in a later step (`tauri bundle`), so no
+# dependency's build script ever runs beside a key.
+#
+# Secrets are read only from the `mac-release` environment's secrets, only in job `sign`, by the
+# one step that needs each, as that step's own environment variables, and nothing prints them:
+#   PARATROOPER_CERT_P12_BASE64, PARATROOPER_CERT_PASSWORD, PARATROOPER_KEYCHAIN_PASSWORD
+#       the Developer ID Application certificate (base64 of the .p12), its password and a password
+#       for the temporary keychain: only the step that puts the certificate in a keychain.
+#   PARATROOPER_NOTARY_KEY
+#       the text of the App Store Connect API key: only the step that writes it to a file under
+#       RUNNER_TEMP (mode 600).
+#   PARATROOPER_NOTARY_KEY_ID, PARATROOPER_NOTARY_ISSUER
+#       its key id and issuer: only the step that bundles, signs, notarizes and staples.
+#   PARATROOPER_UPDATER_KEY, PARATROOPER_UPDATER_KEY_PASSWORD
+#       the updater's signing key and its password: only that same step.
+# The keychain and both key files are removed in the step right after it, which always runs.
+# The workflow's token is passed only to the steps that write or read a release (GH_TOKEN of that
+# step), never to a build tool, and every checkout leaves no credentials in the clone.
+# Setup by hand, and the first run's unknowns: mac/README.md, "Releasing on GitHub".
+# Every action is pinned by commit hash, as the other workflows are.
+
+on:
+  push:
+    tags:
+      - "mac-v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+
+# One release at a time; a newer one never cancels one that is signing
+concurrency:
+  group: mac-release
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  # a practice run is anything that is not a push of a tag
+  PRACTICE: ${{ github.event_name != 'push' }}
+  # the toolchain the branch was checked with, so a release is built with what was tested
+  NODE_VERSION: "22.23.5"
+  RUST_VERSION: "1.96.0"
+  # the branch a release's commit must be on; change it when the working branch moves
+  RELEASE_BRANCH: build-v0
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Whole history and every branch: the commit must be shown to be on the release branch
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Read the version
+        # the one place the release's version is read; every later job takes it from here
+        id: version
+        run: |
+          set -euo pipefail
+          version=$(python3 -I -c 'import json; print(json.load(open("mac/src-tauri/tauri.conf.json"))["version"])')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::no N.N.N version in mac/src-tauri/tauri.conf.json"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Check the tag is the version and the commit is on the release branch
+        if: ${{ env.PRACTICE == 'false' }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]
+          [ "$GITHUB_REF_NAME" = "mac-v$VERSION" ] || { echo "::error::the tag $GITHUB_REF_NAME is not mac-v$VERSION, the version in tauri.conf.json"; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" "origin/$RELEASE_BRANCH" || { echo "::error::the tagged commit is not on $RELEASE_BRANCH"; exit 1; }
+
+      - name: Practice run, tag and branch check (reported, not enforced)
+        if: ${{ env.PRACTICE == 'true' }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" "origin/$RELEASE_BRANCH"; then
+            echo "::warning::This commit is not on $RELEASE_BRANCH, so a real release could not be made from it. A practice run goes on."
+          fi
+          echo "::warning::A practice run does not need a tag. A real release would need the tag mac-v$VERSION."
+
+  sign:
+    needs: check
+    runs-on: macos-15
+    # First approval: stops here until the reviewer of the `mac-release` environment
+    # approves; the secrets are not readable before that, and nothing is built
+    environment: mac-release
+    timeout-minutes: 120
+    permissions:
+      # makes drafts; the token itself reaches only the steps that name it
+      contents: write
+    outputs:
+      staging: ${{ steps.staging.outputs.id }}
+      sums: ${{ steps.gather.outputs.sums }}
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Set up Rust
+        # the runner's own rustup, at the exact release the branch was checked with, with both
+        # Mac targets the universal build needs. RUSTUP_TOOLCHAIN makes every later step use it
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target aarch64-apple-darwin --target x86_64-apple-darwin --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$RUST_VERSION" >> "$GITHUB_ENV"
+
+      - name: Delete staging drafts that an earlier run left behind
+        # a run whose `feed` failed keeps its draft so that job can be re-run; one
+        # older than 14 days is past any re-run and goes. Only drafts named mac-staging-
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/mac_staging.py sweep --repo "$GITHUB_REPOSITORY" --days 14
+
+      - name: Install the app's tools
+        run: npm --prefix mac ci --ignore-scripts --no-audit --no-fund
+
+      - name: Compile the universal app (no secret in reach)
+        run: |
+          set -euo pipefail
+          cd mac
+          npx tauri build --target universal-apple-darwin --no-bundle
+
+      - name: Put the certificate in a temporary keychain
+        env:
+          CERT_P12_BASE64: ${{ secrets.PARATROOPER_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.PARATROOPER_CERT_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.PARATROOPER_KEYCHAIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [ -n "$CERT_P12_BASE64" ] || { echo "::error::the secret PARATROOPER_CERT_P12_BASE64 is empty or not set"; exit 1; }
+          [ -n "$CERT_PASSWORD" ] || { echo "::error::the secret PARATROOPER_CERT_PASSWORD is empty or not set"; exit 1; }
+          [ -n "$KEYCHAIN_PASSWORD" ] || { echo "::error::the secret PARATROOPER_KEYCHAIN_PASSWORD is empty or not set"; exit 1; }
+          keychain="$RUNNER_TEMP/release-signing.keychain-db"
+          # what the search list was, to put it back at the end
+          security list-keychains -d user | tr -d '"' | xargs > "$RUNNER_TEMP/keychains-before"
+          printf '%s' "$CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$keychain" > /dev/null
+          # codesign finds an identity only in a keychain on the search list
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$keychain" $(cat "$RUNNER_TEMP/keychains-before")
+          # the identity by its full name: the bundler treats any other form as a stand-in.
+          # It is a certificate's public name, not a secret
+          names=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/^ *[0-9]*) [0-9A-F]* "\(Developer ID Application: .*\)"$/\1/p')
+          [ "$(printf '%s\n' "$names" | grep -c .)" -eq 1 ] || { echo "::error::the keychain must hold exactly one Developer ID Application identity"; exit 1; }
+          echo "APPLE_SIGNING_IDENTITY=$names" >> "$GITHUB_ENV"
+
+      - name: Write the notary key to a temporary file
+        env:
+          NOTARY_KEY: ${{ secrets.PARATROOPER_NOTARY_KEY }}
+        run: |
+          set -euo pipefail
+          [ -n "$NOTARY_KEY" ] || { echo "::error::the secret PARATROOPER_NOTARY_KEY is empty or not set"; exit 1; }
+          ( umask 077; printf '%s\n' "$NOTARY_KEY" > "$RUNNER_TEMP/notary-key.p8" )
+          echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/notary-key.p8" >> "$GITHUB_ENV"
+
+      - name: Bundle, sign, notarize and staple
+        # The bundler signs the app with the identity above and, with the three Apple variables
+        # set, notarizes and staples it; with the updater key it signs the update archive. The
+        # overlay turns on the updater's files and names the identity, so the ad hoc "-" in
+        # tauri.conf.json can never be the one that is used. The disk image is then checked
+        # and, where the bundler left it unsigned or un-notarized, signed and notarized here
+        env:
+          APPLE_API_KEY: ${{ secrets.PARATROOPER_NOTARY_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.PARATROOPER_NOTARY_ISSUER }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.PARATROOPER_UPDATER_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.PARATROOPER_UPDATER_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [ -n "$APPLE_API_KEY" ] || { echo "::error::the secret PARATROOPER_NOTARY_KEY_ID is empty or not set"; exit 1; }
+          [ -n "$APPLE_API_ISSUER" ] || { echo "::error::the secret PARATROOPER_NOTARY_ISSUER is empty or not set"; exit 1; }
+          [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] || { echo "::error::the secret PARATROOPER_UPDATER_KEY is empty or not set"; exit 1; }
+          [ -n "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ] || { echo "::error::the secret PARATROOPER_UPDATER_KEY_PASSWORD is empty or not set"; exit 1; }
+          [ -n "$APPLE_SIGNING_IDENTITY" ] || { echo "::error::the signing identity is missing: the keychain step did not run"; exit 1; }
+          [ -f "$APPLE_API_KEY_PATH" ] || { echo "::error::the notary key file is missing: its step did not run"; exit 1; }
+          node -e 'require("fs").writeFileSync(process.env.RUNNER_TEMP + "/release.json", JSON.stringify({ bundle: { createUpdaterArtifacts: true, macOS: { signingIdentity: process.env.APPLE_SIGNING_IDENTITY } } }))'
+          cd mac
+          npx tauri bundle --target universal-apple-darwin --bundles app,dmg --config "$RUNNER_TEMP/release.json"
+          bundle="$PWD/src-tauri/target/universal-apple-darwin/release/bundle"
+          echo "BUNDLE_DIR=$bundle" >> "$GITHUB_ENV"
+          dmg=$(find "$bundle/dmg" -name '*.dmg')
+          [ "$(printf '%s\n' "$dmg" | grep -c .)" -eq 1 ] || { echo "::error::expected exactly one disk image in $bundle/dmg"; exit 1; }
+          if ! codesign -dv "$dmg" > /dev/null 2>&1; then
+            echo "The bundler left the disk image unsigned: signing it."
+            codesign --sign "$APPLE_SIGNING_IDENTITY" --timestamp "$dmg"
+          else
+            echo "The bundler had signed the disk image."
+          fi
+          if xcrun stapler validate "$dmg" > /dev/null 2>&1; then
+            echo "The bundler had notarized and stapled the disk image."
+          else
+            echo "The disk image has no ticket: notarizing it."
+            xcrun notarytool submit "$dmg" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" --wait
+            xcrun stapler staple "$dmg"
+          fi
+
+      - name: Remove the keychain and the key files
+        # as soon as signing is done, so nothing after this step can reach them
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/release-signing.keychain-db" 2>/dev/null || true
+          # shellcheck disable=SC2046
+          [ -f "$RUNNER_TEMP/keychains-before" ] && security list-keychains -d user -s $(cat "$RUNNER_TEMP/keychains-before") || true
+          rm -f "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/notary-key.p8" "$RUNNER_TEMP/keychains-before"
+
+      - name: Check the app and the disk image
+        # every check, before anything is uploaded or drafted anywhere
+        run: |
+          set -euo pipefail
+          app="$BUNDLE_DIR/macos/Paratrooper.app"
+          archive="$BUNDLE_DIR/macos/Paratrooper.app.tar.gz"
+          dmg=$(find "$BUNDLE_DIR/dmg" -name '*.dmg')
+          archs=$(lipo -archs "$app/Contents/MacOS/Paratrooper")
+          echo "architectures: $archs"
+          case " $archs " in *" x86_64 "*) ;; *) echo "::error::the app has no x86_64 code"; exit 1;; esac
+          case " $archs " in *" arm64 "*) ;; *) echo "::error::the app has no arm64 code"; exit 1;; esac
+          node mac/scripts/check-bundle.mjs "$app" --release
+          mkdir -p "$RUNNER_TEMP/unpacked"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/unpacked"
+          node mac/scripts/check-bundle.mjs "$RUNNER_TEMP/unpacked/Paratrooper.app" --release
+          codesign --verify --verbose=2 "$dmg"
+          xcrun stapler validate "$dmg"
+          spctl -a -t open --context context:primary-signature -vv "$dmg"
+          mount="$RUNNER_TEMP/dmg-mount"
+          mkdir -p "$mount"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg" > /dev/null
+          trap 'hdiutil detach "$mount" > /dev/null 2>&1 || true' EXIT
+          ls -la "$mount"
+          [ -d "$mount/Paratrooper.app" ] || { echo "::error::the disk image holds no Paratrooper.app"; exit 1; }
+          { [ -L "$mount/Applications" ] || [ -e "$mount/Applications" ]; } || { echo "::error::the disk image holds no Applications link"; exit 1; }
+          hdiutil detach "$mount" > /dev/null
+          trap - EXIT
+          node mac/scripts/start-check.mjs --app "$app"
+
+      - name: Gather the files
+        id: gather
+        run: |
+          set -euo pipefail
+          mkdir -p files
+          cp "$BUNDLE_DIR/macos/Paratrooper.app.tar.gz" files/Paratrooper.app.tar.gz
+          cp "$BUNDLE_DIR/macos/Paratrooper.app.tar.gz.sig" files/Paratrooper.app.tar.gz.sig
+          dmg=$(find "$BUNDLE_DIR/dmg" -name '*.dmg')
+          # a fixed name for the download link and the updater, and a versioned name for the
+          # version's own release
+          cp "$dmg" files/Paratrooper.dmg
+          cp "$dmg" "files/Paratrooper-$VERSION.dmg"
+          # the address the file is published at is made from the address the app reads, so
+          # the two cannot differ
+          endpoint=$(python3 -I -c 'import json; print(json.load(open("mac/src-tauri/tauri.conf.json"))["plugins"]["updater"]["endpoints"][0])')
+          folder="${endpoint%/*}"
+          lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+          [ "${endpoint##*/}" = "latest.json" ] || { echo "::error::the updater endpoint is not a latest.json"; exit 1; }
+          [ "$(lower "$folder")" = "$(lower "https://github.com/$GITHUB_REPOSITORY/releases/download/mac-updates")" ] || { echo "::error::the updater endpoint is not on this repository's mac-updates release"; exit 1; }
+          node mac/scripts/feed.mjs --version "$VERSION" --notes "Paratrooper for Mac $VERSION" --url "$folder/Paratrooper.app.tar.gz" --sig files/Paratrooper.app.tar.gz.sig --out files/latest.json
+          # the build's own hashes of the files, which the later jobs compare with what they
+          # receive and with what GitHub serves
+          ( cd files && shasum -a 256 Paratrooper.app.tar.gz Paratrooper.app.tar.gz.sig Paratrooper.dmg "Paratrooper-$VERSION.dmg" latest.json > SHA256SUMS )
+          cat files/SHA256SUMS
+          { echo "sums<<SUMS_END"; cat files/SHA256SUMS; echo "SUMS_END"; } >> "$GITHUB_OUTPUT"
+          ls -l files
+
+      - name: Staging draft for the update files
+        id: staging
+        # seen only by people with write access; the last job deletes it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          id=$(python3 -I .github/scripts/mac_staging.py create --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --name "mac-staging-$GITHUB_RUN_ID")
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          python3 -I .github/scripts/mac_staging.py upload --repo "$GITHUB_REPOSITORY" --id "$id" \
+            files/Paratrooper.app.tar.gz files/Paratrooper.app.tar.gz.sig files/Paratrooper.dmg files/latest.json
+
+      - name: Draft release for the tag, with the disk image
+        if: ${{ env.PRACTICE == 'false' }}
+        # A draft only people with write access see, until it is published; empty
+        # notes (the notes are written by hand)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Paratrooper for Mac $VERSION" --notes "" "files/Paratrooper-$VERSION.dmg" files/SHA256SUMS
+          {
+            echo "### Release $GITHUB_REF_NAME"
+            echo "A draft with the disk image is waiting: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases"
+            echo "The Intel check runs next. Then the run waits for the second approval, which makes installed copies update."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Practice run, a draft with the disk image
+        if: ${{ env.PRACTICE == 'true' }}
+        # Nothing public: a draft release (seen only by people with write access;
+        # its tag is not made until a draft is published), never `mac-updates`
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          name="mac-practice-$VERSION-run$GITHUB_RUN_NUMBER"
+          gh release create "$name" --draft --target "$GITHUB_SHA" --title "Practice build $VERSION (run $GITHUB_RUN_NUMBER)" \
+            --notes "A practice build of Paratrooper for Mac, signed and notarized as a release is. Never to be published: delete this draft when the testing is done." \
+            "files/Paratrooper-$VERSION.dmg" files/SHA256SUMS
+          {
+            echo "### Practice build $VERSION"
+            echo "Not published, and the \`mac-updates\` release was not touched."
+            echo "Download the disk image from the draft release \`$name\`, under Releases on the repository page (only people with write access see drafts):"
+            echo "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases"
+            echo "Delete the draft after testing."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  intel-check:
+    needs: sign
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    permissions:
+      # reads the staging draft, which only people with write access can see
+      contents: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get the signed files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -I .github/scripts/mac_staging.py download --repo "$GITHUB_REPOSITORY" --id "${{ needs.sign.outputs.staging }}" --dir files
+
+      - name: Check the staged files against the build's hashes
+        env:
+          SUMS: ${{ needs.sign.outputs.sums }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$SUMS" > files/SHA256SUMS
+          # the four files the staging draft holds (the versioned disk image is not in it)
+          grep -E '  (Paratrooper\.app\.tar\.gz|Paratrooper\.app\.tar\.gz\.sig|Paratrooper\.dmg|latest\.json)$' files/SHA256SUMS > files/staged.sums
+          [ "$(wc -l < files/staged.sums)" -eq 4 ] || { echo "::error::the hash list does not name the four staged files"; exit 1; }
+          ( cd files && shasum -a 256 -c staged.sums )
+
+      - name: Unpack the signed app and check it
+        # The signed archive, not the unsigned build: Gatekeeper refuses an app Apple
+        # has not notarized
+        run: |
+          set -euo pipefail
+          mkdir check
+          tar -xzf files/Paratrooper.app.tar.gz -C check
+          app="$PWD/check/Paratrooper.app"
+          [ "$(uname -m)" = x86_64 ]
+          codesign --verify --deep --strict --verbose=2 "$app"
+          spctl --assess --type execute --verbose=4 "$app"
+          xcrun stapler validate "$app"
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Open the signed app once (start check)
+        run: node mac/scripts/start-check.mjs --app "$PWD/check/Paratrooper.app"
+
+  feed:
+    # Real releases only: this job replaces what installed copies read. It waits for
+    # the second approval, and runs after the draft with the disk image exists
+    # and the Intel check has passed
+    if: ${{ github.event_name == 'push' }}
+    needs: [check, sign, intel-check]
+    runs-on: ubuntu-latest
+    environment: mac-release
+    timeout-minutes: 60
+    permissions:
+      # reads the staging draft; makes `mac-updates` the first time and replaces its files
+      contents: write
+    concurrency:
+      group: mac-updates-feed
+      cancel-in-progress: false
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Get the update files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -I .github/scripts/mac_staging.py download --repo "$GITHUB_REPOSITORY" --id "${{ needs.sign.outputs.staging }}" --dir files
+
+      - name: Check the update files against the build's hashes
+        env:
+          SUMS: ${{ needs.sign.outputs.sums }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$SUMS" > files/SHA256SUMS
+          grep -E '  (Paratrooper\.app\.tar\.gz|Paratrooper\.app\.tar\.gz\.sig|Paratrooper\.dmg|latest\.json)$' files/SHA256SUMS > files/staged.sums
+          [ "$(wc -l < files/staged.sums)" -eq 4 ] || { echo "::error::the hash list does not name the four staged files"; exit 1; }
+          ( cd files && sha256sum -c staged.sums )
+
+      - name: Replace the three update files, the archive first and the update file last
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -I .github/scripts/mac_updates.py --repo "$GITHUB_REPOSITORY" --dir files --sums files/SHA256SUMS --version "${{ needs.check.outputs.version }}"
+
+  cleanup:
+    # Deletes the staging draft once `feed` has succeeded, or when `feed` did not
+    # run (a practice run, or a run that stopped before it: skipped). It keeps the
+    # draft when `feed` failed or was cancelled, so "Re-run failed jobs" can finish
+    # the swap from the same files; `feed` skips what is already in place. An
+    # abandoned draft is swept by a later run's `sign`.
+    if: ${{ always() && needs.sign.outputs.staging != '' && (needs.feed.result == 'success' || needs.feed.result == 'skipped') }}
+    needs: [sign, intel-check, feed]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Delete the staging draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/mac_staging.py delete --repo "$GITHUB_REPOSITORY" --id "${{ needs.sign.outputs.staging }}"
