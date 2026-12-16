@@ -154,11 +154,11 @@ export type KeepAliveTick = "send" | "drop" | "idle";
  *                 engine has not yet put on the wire
  */
 export function keepAliveAction(
-  visible: boolean,
+  visible: boolean, // whether the clock should run: in the Mac app also with its window closed
   readyState: number | null,
   buffered: number,
 ): KeepAliveTick {
-  if (!visible) return "idle"; // nobody is watching; a frozen page cannot tick anyway
+  if (!visible) return "idle"; // nobody is watching (the Mac app asks as "live", and keeps ticking closed)
   if (readyState !== SOCKET_OPEN) return "idle"; // the resume and close paths own a dead socket
   if (buffered > KEEPALIVE_STALL_BYTES) return "drop"; // the last ping never left: half-open
   return "send";

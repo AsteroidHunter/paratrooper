@@ -371,15 +371,15 @@ describe("wiring — the keep-alive is one small frame, and only while on screen
   it("the tick asks the decision with the socket's own state and queue", () => {
     const body = fnBody("keepAliveTick");
     expect(body).toContain(
-      "keepAliveAction(pageVisible(), ws ? ws.readyState : null, ws?.bufferedAmount ?? 0)",
+      "keepAliveAction(\n    keepAliveLive(pageVisible(), MAC !== null),\n    ws ? ws.readyState : null,\n    ws?.bufferedAmount ?? 0,\n  )",
     );
-    expect(body).toContain("ws?.send(KEEPALIVE_FRAME)");
+    expect(body).toContain("ws?.send(presenceFrame(looking(), KEEPALIVE_FRAME))");
   });
 
   it("a stalled or refused send reconnects, and the stall is on the trail", () => {
     const body = fnBody("keepAliveTick");
     expect(body).toMatch(/holdDiagRecord\("resume", \{[^}]*reason: "stall"/);
-    expect(body.match(/connect\(\);/g)).toHaveLength(2); // the stall AND a throwing send
+    expect(body.match(/connect\(\);/g)).toHaveLength(3); // the stall, a throwing send, and the Mac app's sleep
   });
 
   it("the frame is text, since the server's loop awaits receive_text", () => {
@@ -388,7 +388,9 @@ describe("wiring — the keep-alive is one small frame, and only while on screen
 
   it("the schedule is the decision's, both ways, from one place", () => {
     const body = fnBody("keepAliveSync");
-    expect(body).toContain("keepAliveSchedule(pageVisible(), keepAliveTimer !== null)");
+    expect(body).toContain(
+      "keepAliveSchedule(keepAliveLive(pageVisible(), MAC !== null), keepAliveTimer !== null)",
+    );
     expect(body).toContain("setInterval(keepAliveTick, KEEPALIVE_MS)");
     expect(body).toContain("clearInterval(keepAliveTimer)");
   });
@@ -459,14 +461,14 @@ describe("wiring — the app says where it is over the socket it already has", (
     // and a reply finishing inside that would have pushed a banner at a reader
     // holding the phone
     const body = fnBody("resumeVisible");
-    expect(body).toContain("sendPresence(KEEPALIVE_FRAME)");
+    expect(body).toContain("if (!MAC || windowFocused) sendPresence(KEEPALIVE_FRAME)");
   });
 
   it("a fresh socket announces itself, so presence is known from the handshake", () => {
     const at = src.indexOf("ws.onopen = () => {");
     expect(at).toBeGreaterThan(-1);
     const body = src.slice(at, src.indexOf("\n  };", at));
-    expect(body).toContain("if (pageVisible()) sendPresence(KEEPALIVE_FRAME)");
+    expect(body).toContain("if (looking()) sendPresence(KEEPALIVE_FRAME)");
   });
 
   it("the server's freshness window is built from this interval", () => {

@@ -182,6 +182,8 @@ function resume(socket: object | null) {
     keepAliveSync: () => {},
     sendPresence: () => {},
     KEEPALIVE_FRAME: "p",
+    MAC: null,
+    windowFocused: true,
     resumeWasFollowing: true,
     resumeAwayByHand: false,
     resumePinDecision: () => "pin",

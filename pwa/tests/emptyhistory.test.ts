@@ -284,6 +284,7 @@ function harness(options: { pageAge?: number } = {}) {
     replayAnimates: () => false,
     loadingScreen: { lifted: () => true },
     pageVisible: () => true,
+    looking: () => true,
     sendPresence: () => {},
     checkServerVersion: async () => {},
     bootSettlePin: async () => {},

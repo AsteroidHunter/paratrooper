@@ -6,7 +6,15 @@ import { arrivalOffered, arrivalShape, runArrival } from "./arrival";
 import type { Arrival, DotsSeat } from "./arrival";
 import { BLUR_EDGE, decodeBlurhash } from "./blurhash";
 import { createBootGate } from "./bootgate";
-import { macBridge } from "./macapp";
+import {
+  KEEP_FRAME,
+  createMacAlerts,
+  keepAliveLive,
+  lookingNow,
+  macBridge,
+  presenceFrame,
+  slept,
+} from "./macapp";
 import { bubbleLineWidths, fitBubbles, fitScale } from "./bubblefit";
 import type { FitBubble } from "./bubblefit";
 import { caretCountsAsComposing } from "./caret";
@@ -218,6 +226,8 @@ const CLIENT_ID = newId();
 // read once at load. Null everywhere else, the phone included, and every Mac
 // behaviour below is gated on it.
 const MAC = macBridge(window);
+// The banner and Dock count for replies that land while nobody is looking.
+const macAlerts = MAC ? createMacAlerts(MAC) : null;
 let token = localStorage.getItem(TOKEN_KEY) ?? "";
 let lastSeq = 0;
 let oldestSeq = 0; // lowest seq applied; the ?before= cursor for older pages
@@ -5312,7 +5322,7 @@ function connect(): void {
     // presence first: a new socket has told the server nothing, and until it
     // does, a reply finishing on this thread is pushed to a phone whose owner
     // is looking straight at it. The interval's own first ping is 25s away.
-    if (pageVisible()) sendPresence(KEEPALIVE_FRAME);
+    if (looking()) sendPresence(KEEPALIVE_FRAME);
     void probeReplayTail(); // the honest marker: the server's tail at connect
     // every (re)connect re-checks version: a deploy drops the socket, so the
     // reconnect is exactly when a live page may have gone stale
@@ -5420,6 +5430,19 @@ function pageVisible(): boolean {
   return document.visibilityState === "visible";
 }
 
+// Whether this window is the one in front. Only the Mac app asks: a Mac window
+// behind other windows is still "visible" to WebKit, so looking there also needs
+// the window focused. The phone never reads it.
+let windowFocused = document.hasFocus();
+
+// What "looking at the chat" means, which is what the server's presence rule
+// holds a phone's push back for. On the phone it is the page being visible, as
+// it has always been. In the Mac app it is the page visible AND its window in
+// front, so an open window left behind other windows does not silence the phone.
+function looking(): boolean {
+  return lookingNow(pageVisible(), MAC !== null, windowFocused);
+}
+
 // Close a socket we are finished with WITHOUT its onclose arming the blind
 // two-second retry — the caller is connecting again in the same task, and two
 // reconnects racing is how one dead socket becomes three.
@@ -5449,7 +5472,9 @@ function resumeReconnect(): boolean {
 // interval, which the server's /ws loop awaits, for what was a single purpose:
 // making a half-open socket admit it, since nothing else the client does ever
 // writes to this socket and so nothing else can discover that the writes go
-// nowhere. Runs only while the page is on screen.
+// nowhere. Runs only while the page is on screen, except in the Mac app, which
+// keeps ticking with its window closed (the byte is then "k", which keeps the
+// socket honest and says nothing about where the reader is).
 //
 // That "only while on screen" is the second thing it says, and the server now
 // listens to it. The push used to be sent the moment a reply was finished, with
@@ -5464,13 +5489,16 @@ function resumeReconnect(): boolean {
 const KEEPALIVE_FRAME = "p"; // on screen now
 const AWAY_FRAME = "a"; // off screen, said once on the way out
 let keepAliveTimer: ReturnType<typeof setInterval> | null = null;
+let lastKeepAliveAt = 0; // the Mac app finds a sleep as a gap between ticks
 
 // One presence frame, or nothing at all. A socket that is not OPEN cannot carry
 // it — send() on a CONNECTING socket throws — and it does not need to: a fresh
 // socket announces itself from onopen, and a dead one is the resume path's
 // problem. Never queued, never retried: the next ping is twenty-five seconds
 // away and the server's freshness window is longer than that on purpose.
-function sendPresence(frame: typeof KEEPALIVE_FRAME | typeof AWAY_FRAME): void {
+function sendPresence(
+  frame: typeof KEEPALIVE_FRAME | typeof AWAY_FRAME | typeof KEEP_FRAME,
+): void {
   if (!token) return; // logged out: the gate is showing and there is nobody here
   if (!ws || ws.readyState !== SOCKET_OPEN) return;
   try {
@@ -5482,7 +5510,23 @@ function sendPresence(frame: typeof KEEPALIVE_FRAME | typeof AWAY_FRAME): void {
 
 function keepAliveTick(): void {
   if (!token) return;
-  const act = keepAliveAction(pageVisible(), ws ? ws.readyState : null, ws?.bufferedAmount ?? 0);
+  const now = Date.now();
+  const gap = now - lastKeepAliveAt;
+  lastKeepAliveAt = now;
+  // A Mac that slept froze this clock along with the socket, which the server
+  // gave up on long ago: more than two intervals between ticks means reconnect
+  // (catch-up by since=) instead of trusting it. No banners for what arrived
+  // meanwhile; the phone was the screen that could ring then.
+  if (MAC && slept(gap, KEEPALIVE_MS)) {
+    holdDiagRecord("resume", { reconnect: true, pinned: false, reason: "slept" });
+    connect();
+    return;
+  }
+  const act = keepAliveAction(
+    keepAliveLive(pageVisible(), MAC !== null),
+    ws ? ws.readyState : null,
+    ws?.bufferedAmount ?? 0,
+  );
   if (act === "idle") return;
   if (act === "drop") {
     // pings piling up unsent: the connection is gone whatever readyState says
@@ -5491,16 +5535,18 @@ function keepAliveTick(): void {
     return;
   }
   try {
-    ws?.send(KEEPALIVE_FRAME);
+    ws?.send(presenceFrame(looking(), KEEPALIVE_FRAME));
   } catch {
     connect(); // send() on a socket the engine has already given up on
   }
 }
 
 function keepAliveSync(): void {
-  const act = keepAliveSchedule(pageVisible(), keepAliveTimer !== null);
-  if (act === "start") keepAliveTimer = setInterval(keepAliveTick, KEEPALIVE_MS);
-  else if (act === "stop" && keepAliveTimer) {
+  const act = keepAliveSchedule(keepAliveLive(pageVisible(), MAC !== null), keepAliveTimer !== null);
+  if (act === "start") {
+    lastKeepAliveAt = Date.now();
+    keepAliveTimer = setInterval(keepAliveTick, KEEPALIVE_MS);
+  } else if (act === "stop" && keepAliveTimer) {
     clearInterval(keepAliveTimer);
     keepAliveTimer = null;
   }
@@ -5671,7 +5717,7 @@ function resumeVisible(): void {
   // back on screen, said now rather than at the interval's first tick a whole
   // twenty-five seconds from here. A reconnect just above leaves the socket
   // CONNECTING, so this no-ops and that socket's onopen says it instead.
-  sendPresence(KEEPALIVE_FRAME);
+  if (!MAC || windowFocused) sendPresence(KEEPALIVE_FRAME);
   const verdict = resumePinDecision(resumeWasFollowing, false, resumeAwayByHand);
   // NOT a pin: the landing holds the position the phone handed back and rides
   // down once the engine has let go of it (armResumeRide, and resume.ts)
@@ -7847,6 +7893,23 @@ document.addEventListener("visibilitychange", () => {
 });
 clearBadge();
 keepAliveSync(); // the page opens visible, so the heartbeat starts with it
+// The Mac app's window can be visible and still not in front, so its looking
+// follows the window's own focus as well as the page's visibility. Coming to
+// front says "looking" at once, clears the Dock count, and lets the reader type
+// straight away; going behind says "gone". Never registered on the phone.
+if (MAC) {
+  window.addEventListener("focus", () => {
+    windowFocused = true;
+    if (pageVisible()) sendPresence(KEEPALIVE_FRAME);
+    macAlerts?.looked();
+    const box = document.getElementById("text");
+    if (box && document.activeElement === document.body) box.focus();
+  });
+  window.addEventListener("blur", () => {
+    windowFocused = false;
+    sendPresence(AWAY_FRAME);
+  });
+}
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", async () => {
