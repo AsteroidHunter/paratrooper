@@ -9,9 +9,11 @@ import { createBootGate } from "./bootgate";
 import {
   KEEP_FRAME,
   createMacAlerts,
+  filesFromTransfer,
   keepAliveLive,
   lookingNow,
   macBridge,
+  photosOnly,
   presenceFrame,
   returnSends,
   slept,
@@ -1460,9 +1462,11 @@ function renderChat(): void {
     pickTimingStep("handler");
     const jankT0 = performance.now();
     const el = currentFileInput();
-    pendingFiles.push(...Array.from(el?.files ?? []));
+    // the Mac's file panel ignores the input's accept (wry's open panel reads
+    // only the multiple and folder flags), so the Mac app keeps photos itself
+    const picked = Array.from(el?.files ?? []);
     if (el) el.value = ""; // allow re-picking the same file
-    renderPending();
+    takePicks(MAC ? photosOnly(picked) : picked);
     // TEMP DIAGNOSTIC (pick-timing): the synchronous work is done here, and the
     // frame that carries its layout is stamped from a frame callback
     jankSpan("pick-sync", jankT0);
@@ -1961,6 +1965,12 @@ let gapSlides: Animation[] = [];
 // it was. A count, never a measurement. TO REMOVE: this and the two lines in
 // showPending that read and write it.
 let drawerSeats = 0;
+
+// Files into the tray: the + picker, and in the Mac app a paste and a drop.
+function takePicks(files: File[]): void {
+  pendingFiles.push(...files);
+  renderPending();
+}
 
 function renderPending(): void {
   refreshSend(); // staged files count toward "something to send"
@@ -7921,6 +7931,25 @@ keepAliveSync(); // the page opens visible, so the heartbeat starts with it
 // front says "looking" at once, clears the Dock count, and lets the reader type
 // straight away; going behind says "gone". Never registered on the phone.
 if (MAC) {
+  // Photos go into the tray from the keyboard and the mouse as well: Command+V
+  // of a screenshot, or a photo dragged in from Finder onto the window. Plain
+  // text pastes are left alone, and so is everything that is not a photo.
+  const chatShowing = () => document.getElementById("thread") !== null;
+  document.addEventListener("paste", (e) => {
+    const photos = photosOnly(filesFromTransfer(e.clipboardData));
+    if (!chatShowing() || photos.length === 0) return;
+    e.preventDefault();
+    takePicks(photos);
+  });
+  // a drop only lands where the page said it may; and the window must never
+  // navigate to a file dropped on it
+  document.addEventListener("dragover", (e) => {
+    if (e.dataTransfer?.types.includes("Files")) e.preventDefault();
+  });
+  document.addEventListener("drop", (e) => {
+    e.preventDefault();
+    if (chatShowing()) takePicks(photosOnly(filesFromTransfer(e.dataTransfer)));
+  });
   window.addEventListener("focus", () => {
     windowFocused = true;
     if (pageVisible()) sendPresence(KEEPALIVE_FRAME);

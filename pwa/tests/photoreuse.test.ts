@@ -70,6 +70,7 @@ describe("main.ts wires it", () => {
   });
 
   it("the picker still takes every photo that was picked", () => {
-    expect(main).toContain("pendingFiles.push(...Array.from(el?.files ?? []));");
+    expect(main).toContain("const picked = Array.from(el?.files ?? []);");
+    expect(main).toContain("takePicks(MAC ? photosOnly(picked) : picked);");
   });
 });

@@ -48,9 +48,10 @@ describe("looking and the keep-alive", () => {
   });
 
   it("the window's focus and blur are listened to only in the Mac app", () => {
-    const at = main.indexOf('if (MAC) {\n  window.addEventListener("focus"');
+    const at = main.indexOf('if (MAC) {\n  // Photos go into the tray');
     expect(at).toBeGreaterThan(-1);
     const block = main.slice(at, main.indexOf("\n}\n", at));
+    expect(block).toContain('window.addEventListener("focus"');
     expect(block).toContain("windowFocused = true;");
     expect(block).toContain("macAlerts?.looked();");
     expect(block).toContain("windowFocused = false;");
@@ -101,5 +102,26 @@ describe("Mac keys", () => {
     expect(block).toContain("e.preventDefault();");
     expect(block).toContain("requestSubmit()");
     expect(main.match(/textEl\.addEventListener\("keydown"/g)).toHaveLength(1);
+  });
+});
+
+describe("photos from the picker, paste and drop", () => {
+  it("one function puts files in the tray, and the picker goes through it", () => {
+    expect(main.match(/^function takePicks\(/gm)).toHaveLength(1);
+    expect(fnBody("takePicks")).toContain("pendingFiles.push(...files);");
+    expect(main).toContain("takePicks(MAC ? photosOnly(picked) : picked);");
+  });
+
+  it("paste and drop are taken only in the Mac app, and only photos", () => {
+    const at = main.indexOf("if (MAC) {\n  // Photos go into the tray");
+    expect(at).toBeGreaterThan(-1);
+    const block = main.slice(at, main.indexOf('window.addEventListener("focus"', at));
+    expect(block).toContain('document.addEventListener("paste"');
+    expect(block).toContain('document.addEventListener("dragover"');
+    expect(block).toContain('document.addEventListener("drop"');
+    expect(block).toContain("takePicks(photos)");
+    expect(block).toContain("takePicks(photosOnly(filesFromTransfer(e.dataTransfer)))");
+    expect(main.match(/addEventListener\("paste"/g)).toHaveLength(1);
+    expect(main.match(/addEventListener\("drop"/g)).toHaveLength(1);
   });
 });
