@@ -13,6 +13,7 @@ tauri = { version = "=2.13.1", features = [] }
 tauri-plugin-single-instance = "=2.5.5"
 tauri-plugin-window-state = "=2.5.1"
 tauri-plugin-opener = "=2.7.3"
+tauri-plugin-notification = "=2.8.1"
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 # the address check; the same reqwest line and TLS stack tauri-plugin-updater 2.14.1 builds

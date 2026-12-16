@@ -4,11 +4,13 @@
 // single-instance plugin first, so a second launch hands over before anything else starts), the
 // window's close and focus events, the Dock's reopen, and the start-up choice of first page.
 // The behaviour lives in address.rs (the address and its check), window.rs (the window and what
-// it may show), menu.rs (the menu bar) and shelllog.rs (the trail the checks read).
+// it may show), bridge.rs (the two calls the hosted page may make), menu.rs (the menu bar) and
+// shelllog.rs (the trail the checks read).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod address;
 mod appkit;
+mod bridge;
 mod menu;
 mod shelllog;
 mod window;
@@ -29,6 +31,8 @@ fn main() {
                 .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
                 .build(),
         )
+        // banners for the hosted page (bridge.rs); after the window-state plugin
+        .plugin(tauri_plugin_notification::init())
         // no script injected into pages: links are routed by window.rs, not by the plugin
         .plugin(
             tauri_plugin_opener::Builder::new()
@@ -40,12 +44,15 @@ fn main() {
         .on_menu_event(menu::on_event)
         .invoke_handler(tauri::generate_handler![
             address::check_address,
-            address::open_address
+            address::open_address,
+            bridge::notify,
+            bridge::set_badge
         ])
         .manage(window::Allowed::default())
         .setup(|app| {
             let handle = app.handle();
             shelllog::start(handle);
+            bridge::on_banner_tap(handle);
             let hidden = window::launched_hidden(std::env::args());
             let debug = window::debug_address();
             let saved = handle
@@ -56,6 +63,7 @@ fn main() {
             let start = window::start_page(debug, saved);
             if let window::Start::Page(origin) = &start {
                 window::allow(handle, Some(origin.clone()));
+                bridge::grant(handle, origin);
             }
             window::build(handle, start, !hidden)?;
             Ok(())

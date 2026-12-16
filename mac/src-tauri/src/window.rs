@@ -17,7 +17,7 @@ use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 
-use crate::{address, shelllog};
+use crate::{address, bridge, shelllog};
 
 pub const LABEL: &str = "main";
 // the window the first time, in points: a phone-shaped column that a wide window can grow from
@@ -235,8 +235,15 @@ pub fn build(app: &AppHandle, start: Start, show: bool) -> tauri::Result<Webview
             }
         });
     if let Some(origin) = token_origin {
+        // the bridge goes on the hosted page before any of its own scripts run
+        builder = builder.initialization_script(bridge::script(
+            &origin,
+            &app.package_info().version.to_string(),
+        ));
         if let Some(token) = debug_token() {
-            builder = builder.initialization_script(token_script(&origin, &token));
+            builder = builder
+                .initialization_script(token_script(&origin, &token))
+                .initialization_script(bridge::probe_script(&origin));
         }
     }
     let window = builder.build()?;

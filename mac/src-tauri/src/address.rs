@@ -13,7 +13,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Url};
 
-use crate::{shelllog, window};
+use crate::{bridge, shelllog, window};
 
 const FILE_NAME: &str = "address.json";
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -185,6 +185,7 @@ pub async fn open_address(app: AppHandle, origin: String) -> Result<(), String> 
     let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
     save(&dir, &origin).map_err(|_| "Could not save the address.".to_string())?;
     window::allow(&app, Some(origin.clone()));
+    bridge::grant(&app, &origin);
     shelllog::log(&format!("address saved {}", label(&origin)));
     let handle = app.clone();
     app.run_on_main_thread(move || {
