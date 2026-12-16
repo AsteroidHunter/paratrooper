@@ -13,6 +13,7 @@ import {
   lookingNow,
   macBridge,
   presenceFrame,
+  returnSends,
   slept,
 } from "./macapp";
 import { bubbleLineWidths, fitBubbles, fitScale } from "./bubblefit";
@@ -1499,6 +1500,17 @@ function renderChat(): void {
     refreshSend();
     replyHold.typed(); // composing = keystroke freshness; content is irrelevant
   });
+  // A Mac keyboard has no separate send key: Messages on the Mac sends on Return
+  // and breaks a line on Option+Return (Shift+Return too), and the Mac app does
+  // the same. An input method or dictation still composing owns its Return.
+  // send() already returns on an empty message.
+  if (MAC) {
+    textEl.addEventListener("keydown", (e) => {
+      if (!returnSends(e)) return;
+      e.preventDefault();
+      (document.getElementById("compose") as HTMLFormElement).requestSubmit();
+    });
+  }
   // the editor's width moves when the ＋ yields/reclaims its slot (styles.css
   // .kb): existing text re-wraps at the new width, so its height must be
   // re-derived or the box keeps a stale line count (too tall widening, an

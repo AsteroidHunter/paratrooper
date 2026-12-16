@@ -91,3 +91,15 @@ describe("banners and the badge", () => {
     expect(main).toContain("supported: () => !MAC && pushApisSupported(reg),");
   });
 });
+
+describe("Mac keys", () => {
+  it("Return sends through the form, only in the Mac app", () => {
+    const at = main.indexOf("if (MAC) {\n    textEl.addEventListener(\"keydown\"");
+    expect(at).toBeGreaterThan(-1);
+    const block = main.slice(at, main.indexOf("\n  }\n", at));
+    expect(block).toContain("if (!returnSends(e)) return;");
+    expect(block).toContain("e.preventDefault();");
+    expect(block).toContain("requestSubmit()");
+    expect(main.match(/textEl\.addEventListener\("keydown"/g)).toHaveLength(1);
+  });
+});
