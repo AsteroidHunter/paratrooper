@@ -6,6 +6,7 @@ import { arrivalOffered, arrivalShape, runArrival } from "./arrival";
 import type { Arrival, DotsSeat } from "./arrival";
 import { BLUR_EDGE, decodeBlurhash } from "./blurhash";
 import { createBootGate } from "./bootgate";
+import { macBridge } from "./macapp";
 import { bubbleLineWidths, fitBubbles, fitScale } from "./bubblefit";
 import type { FitBubble } from "./bubblefit";
 import { caretCountsAsComposing } from "./caret";
@@ -213,6 +214,10 @@ const THREAD_ID = "default"; // single user, single thread in v1
 // send a message to every other open screen and not back to this one. newId is
 // a hoisted function declaration that reads nothing else at module level.
 const CLIENT_ID = newId();
+// The Mac app's shell defines its bridge before any page script runs, so this is
+// read once at load. Null everywhere else, the phone included, and every Mac
+// behaviour below is gated on it.
+const MAC = macBridge(window);
 let token = localStorage.getItem(TOKEN_KEY) ?? "";
 let lastSeq = 0;
 let oldestSeq = 0; // lowest seq applied; the ?before= cursor for older pages
@@ -1072,8 +1077,11 @@ function renderTokenGate(): void {
   };
   // Opened from the home screen (splash.ts owns the one answer to that
   // question, and the launch image reads the same one): the app is where it
-  // belongs, so this screen is the passcode card and nothing else.
-  if (isInstalledWindow(navigator)) {
+  // belongs, so this screen is the passcode card and nothing else. The Mac app
+  // is where the app belongs too, so it gets the password card, not the iPhone
+  // steps; isInstalledWindow itself is not widened, because the launch image
+  // and the loading page ask it too and the Mac has nothing to hand over from.
+  if (isInstalledWindow(navigator) || MAC) {
     askForToken();
     return;
   }

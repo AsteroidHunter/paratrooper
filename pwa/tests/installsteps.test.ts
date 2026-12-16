@@ -270,13 +270,13 @@ describe("home screen or browser tab is one question with one answer", () => {
 
   it("the card asks that one, and never asks the phone itself", () => {
     expect(main).toContain("isInstalledWindow,"); // imported from splash.ts
-    expect(gate).toContain("if (isInstalledWindow(navigator)) {");
+    expect(gate).toContain("if (isInstalledWindow(navigator) || MAC) {");
     expect(main).not.toContain("display-mode: standalone"); // no copy over here
     expect(main).not.toMatch(/navigator[\s\S]{0,20}\.standalone/);
   });
 
   it("the installed window is answered first, and answered with the old card", () => {
-    const branch = gate.slice(gate.indexOf("if (isInstalledWindow(navigator)) {"));
+    const branch = gate.slice(gate.indexOf("if (isInstalledWindow(navigator) || MAC) {"));
     expect(branch.slice(0, branch.indexOf("}"))).toContain("askForToken();");
   });
 
@@ -706,6 +706,7 @@ function harness(installed: boolean, answer = 204, userAgent = "") {
     tokenGate: { refuse: () => built.push("refused") },
     pushNotifications: null,
     isInstalledWindow: () => installed,
+    MAC: null, // no Mac bridge: the phone and a browser tab
     bindGateFlight: () => built.push("flight"),
     // the reveal is the face's own clock and is pinned in installreveal.test.ts;
     // here it only has to be armed, with the card that was just built
