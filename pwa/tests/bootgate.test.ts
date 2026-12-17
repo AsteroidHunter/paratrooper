@@ -157,7 +157,7 @@ describe("wiring — no veil, no quiet timer (main.ts / styles.css)", () => {
     // still silent: the cover has not lifted, so the condition reads false.
     expect(main).toMatch(/function applyReplay[\s\S]{0,900}pinInstant = true/);
     expect(main).toMatch(
-      /function applyReplay[\s\S]{0,900}suppressAnim = !replayAnimates\(isTail, loadingScreen\.lifted\(\), pageVisible\(\)\)/,
+      /function applyReplay[\s\S]{0,900}suppressAnim = !replayAnimates\(isTail, threadShown, loadingScreen\.lifted\(\), pageVisible\(\)\)/,
     );
     // the window spans the buffering branch that now sits between the two
     expect(main).toMatch(/isReplay\(m\.seq\)[\s\S]{0,800}suppressAnim = false/);

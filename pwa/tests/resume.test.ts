@@ -283,22 +283,28 @@ describe("appOwnsScroll", () => {
 describe("replayAnimates", () => {
   it("the cold open's backlog stays flat: the cover is still up", () => {
     // one still picture, which is the whole reason the batch commit exists
-    expect(replayAnimates(true, false, true)).toBe(false);
+    expect(replayAnimates(true, true, false, true)).toBe(false);
+  });
+
+  it("a sign-in's catch-up stays flat: the cover lifted off the card, not off a thread", () => {
+    // the cover has long gone by the time the password is accepted, so on its
+    // own it said the thread was on screen, and every bubble popped in
+    expect(replayAnimates(true, false, true, true)).toBe(false);
   });
 
   it("a reply replayed into a painted session on screen enters like a live one", () => {
-    expect(replayAnimates(true, true, true)).toBe(true);
+    expect(replayAnimates(true, true, true, true)).toBe(true);
   });
 
   it("an entrance played to a hidden page is an entrance nobody sees", () => {
-    expect(replayAnimates(true, true, false)).toBe(false);
+    expect(replayAnimates(true, true, true, false)).toBe(false);
   });
 
   it("a straggler that is not the tail never animates", () => {
     // it inserts above the fold and is compensated out of sight in the same
     // frame; there is nothing to animate, and popping a bubble into the middle
     // of history a reader is looking at would be worse than nothing
-    expect(replayAnimates(false, true, true)).toBe(false);
+    expect(replayAnimates(false, true, true, true)).toBe(false);
   });
 });
 

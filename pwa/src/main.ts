@@ -270,6 +270,24 @@ let replayBuffer: ServerMsg[] = [];
 let replayBufferMax = 0; // highest buffered seq; counts toward the caught-up cursor
 let probeFallback: ReturnType<typeof setTimeout> | null = null;
 const PROBE_FALLBACK_MS = 5000; // past any believable probe round trip; only a hang trips it
+// Whether this shell's thread has had its first picture: the saved copy painted
+// and pinned (bootFromCache), or the connect-time catch-up committed
+// (replaySettle). Until then the thread is being opened, and whatever fills it
+// is history that lands as one still picture, pinned to the end in the task it
+// is applied in. Two motions are for a chat that has ALREADY been on screen and
+// ask this instead of guessing it: the resume landing (armResumeRide), which
+// holds the position the engine hands back and rides down to what arrived
+// meanwhile, and the replay entrance (applyReplay), which plays a reply that
+// arrived while the app was away. Both used to read it off things that also
+// happen to the password card. The loading cover lifts off the card (and a Mac
+// window or a browser tab never has one), and a visibility edge while the card
+// is up (the Mac window shown after its page loads or brought back to the
+// front, the phone back from wherever the token was copied) opens the resume
+// window. So a sign-in landed its catch-up as a resume: every bubble popped in,
+// and the landing held the new thread at its top and rode the whole window down
+// while older pages piled in above it. A fresh shell starts without one
+// (renderChat).
+let threadShown = false;
 
 // The client-side event store: seq → ThreadEvent, THE display truth. Apply is
 // idempotent (duplicate seqs no-op — reconnect replays and zombie-socket
@@ -1764,6 +1782,7 @@ function renderChat(): void {
   setFollowTail(true, "fresh-shell");
   downBtn.bottomReached(); // fresh shell opens pinned: no chevron, no pending timer
   bootGate.reset(); // fresh shell: replay ledger re-arms, the first settle owns the pin
+  threadShown = false; // ... and nothing has been on screen in it yet, whatever the page did before
   tokenGate = null; // the card this shell replaced is gone, and so is its controller
   flightsUp = 0; // airborne flights died with the old shell (late settles floor at 0)
   airborneRows.clear(); // and their rows belong to a thread that no longer exists
@@ -5211,6 +5230,7 @@ function replaySettle(): void {
   if (!document.getElementById("thread")) return; // the gate replaced the shell mid-flight
   if (!bootGate.caughtUp(Math.max(lastSeq, replayBufferMax))) return;
   commitReplayBuffer(); // the whole catch-up lands here, in this same task
+  threadShown = true; // a sign-in's (or a cacheless open's) first picture is this one
   suppressAnim = false;
   // settled: probe the history bank once — a short thread never scrolls, so
   // without this the spinner would sit unresolved forever
@@ -5280,12 +5300,12 @@ async function reconcileRetracts(): Promise<void> {
 // The ENTRANCE is the one thing this path no longer forces flat, because the
 // path carries two different things. While the app is still opening — the
 // loading cover up, the thread being built — replay is history and lands as one
-// still picture; that is what the batch commit exists for. Once the cover has
-// lifted and the page is on screen, the same path is carrying a reply that
-// arrived while the app was away, which is new to the eye and enters like a
-// live message. resume.ts (replayAnimates) owns that boundary and the reasons
-// for each of its three conditions. The pin stays instant either way, so an
-// entrance can animate with no glide underneath it.
+// still picture; that is what the batch commit exists for. Once the thread has
+// been shown, the cover has lifted and the page is on screen, the same path is
+// carrying a reply that arrived while the app was away, which is new to the eye
+// and enters like a live message. resume.ts (replayAnimates) owns that boundary
+// and the reasons for each of its four conditions. The pin stays instant either
+// way, so an entrance can animate with no glide underneath it.
 function applyReplay(m: ServerMsg): void {
   const prevSuppress = suppressAnim;
   const prevInstant = pinInstant;
@@ -5294,7 +5314,7 @@ function applyReplay(m: ServerMsg): void {
   const prevHeight = t.scrollHeight;
   const isTail = (m.seq ?? 0) > lastSeq;
   pinInstant = true; // a settled layout is written to, never ridden into place
-  suppressAnim = !replayAnimates(isTail, loadingScreen.lifted(), pageVisible());
+  suppressAnim = !replayAnimates(isTail, threadShown, loadingScreen.lifted(), pageVisible());
   applyEvent(m);
   if (!isTail) t.scrollTop = prevScroll + (t.scrollHeight - prevHeight); // visible row stays put
   if (!isTail) springReseat(t.scrollTop - prevScroll); // the same pin, the same rule
@@ -5665,7 +5685,8 @@ let rideRun = 0; // a newer resume owns the frames from there on
 
 /**
  * Wait the phone's restore out, then ride down. No-op if a landing is already
- * in the air, or if the verdict was to leave the reader where he is.
+ * in the air, if the verdict was to leave the reader where he is, or if the
+ * thread has never been on screen.
  *
  * @returns true if a landing was armed
  */
@@ -5674,6 +5695,11 @@ function armResumeRide(verdict: ResumePin): boolean {
   if (resumeHolding()) return true; // this resume is already holding or riding
   const t = document.getElementById("thread");
   if (!t) return false; // no thread yet (the token gate is showing)
+  // A thread still being opened is not coming back: the engine has no position
+  // of it to hand back, and the catch-up about to fill it pins its own end in
+  // the task it lands in. Held here instead, it painted at its top and rode the
+  // whole sign-in down (threadShown).
+  if (!threadShown) return false;
   if (typeof requestAnimationFrame !== "function") return false;
   landingHold = true;
   const run = (rideRun += 1);
@@ -8208,6 +8234,7 @@ async function bootFromCache(): Promise<void> {
     suppressAnim = prevSuppress;
     if (cached.lastSeq > lastSeq) lastSeq = cached.lastSeq; // a retracted tail still advances the cursor
     scrollToBottom(true);
+    threadShown = true; // the saved copy is the first picture, pinned to its end just above
     const armed = tailGen; // a settle between here and the next frame wins
     requestAnimationFrame(() => {
       const el = document.getElementById("thread");

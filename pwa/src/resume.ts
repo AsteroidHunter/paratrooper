@@ -319,20 +319,32 @@ export function appOwnsScroll(sinceWriteMs: number, riding: boolean): boolean {
  * Whether a frame arriving on the REPLAY path enters like a live message.
  *
  * The boundary is the session's first paint. Before it — the cold open, the
- * loading cover still up — the replay is the thread's own history arriving and
- * must land as one still picture; that is the whole reason the batch commit
- * exists. After it, with the app on screen, the replay path is carrying a reply
- * that landed while the app was away, and it is new to the eye.
+ * loading cover still up, a sign-in's thread still empty — the replay is the
+ * thread's own history arriving and must land as one still picture; that is the
+ * whole reason the batch commit exists. After it, with the app on screen, the
+ * replay path is carrying a reply that landed while the app was away, and it is
+ * new to the eye.
  *
  * @param isTail  the frame is the newest thing in the thread. A straggler
  *                inserting above the fold is compensated out of sight in the
  *                same frame; animating something nobody can see, or popping a
  *                bubble into the middle of history a reader is looking at, are
  *                both wrong for the same reason.
- * @param booted  the loading cover has lifted: there is a painted session here
+ * @param shown   this thread has had its first picture (main.ts threadShown).
+ *                The cover cannot say this on its own: it lifts off the password
+ *                card too, and a Mac window or a browser tab never has one, so a
+ *                sign-in's whole catch-up read as replies that arrived while the
+ *                app was away and every bubble popped in.
+ * @param booted  the loading cover has lifted: the first picture is on screen
+ *                and not still underneath it
  * @param visible the page is on screen right now — an entrance played to a
  *                hidden page is an entrance nobody sees
  */
-export function replayAnimates(isTail: boolean, booted: boolean, visible: boolean): boolean {
-  return isTail && booted && visible;
+export function replayAnimates(
+  isTail: boolean,
+  shown: boolean,
+  booted: boolean,
+  visible: boolean,
+): boolean {
+  return isTail && shown && booted && visible;
 }
